@@ -58,7 +58,7 @@ select a region, or imply that any AWS account or budget is available.
 | Amazon ECR | Private container image registry for built NOVIQ images. Pin deployments to reviewed image digests and restrict push/pull permissions. |
 | ACM | TLS certificate for the ALB HTTPS listener and configured NOVIQ hostname. DNS validation and hostname ownership are deployment prerequisites. |
 | AWS Secrets Manager | Store database, Redis, and `JWT_SECRET_KEY` secrets. Give each workload role `secretsmanager:GetSecretValue` only for the exact secret ARNs it needs; grant `kms:Decrypt` only if a customer-managed KMS key requires it. Keep secret creation/rotation permissions separate from runtime read permissions. Decide and test rotation before enabling it. This service is metered and is not part of the strict ₹0 student/demo deployment. |
-| Amazon CloudWatch | Collect application, worker, Beat, migration, and host logs/metrics; configure retention, dashboards, and actionable alarms. Do not send secrets, authorization headers, request bodies, or presigned URLs to logs. |
+| Amazon CloudWatch | Future production destination for application, worker, Beat, migration, and host telemetry. No agent, log groups, metrics integration, retention, dashboard, or alarm is configured by this repository. Do not send secrets, authorization headers, request bodies, or presigned URLs to logs; see the monitoring plan below. |
 | AWS Systems Manager (SSM) | Private instance inventory, Session Manager, patch/command operations, and deployment support without public SSH ingress. |
 
 ## NOVIQ process layout and deployment notes
@@ -136,3 +136,49 @@ reviewed; do not assume S3 object-level events are available unless those
 data events are enabled. Any added audit service or data-event usage must be
 costed and approved separately. This proposal does not provision IAM roles,
 secrets, logging, or AWS resources.
+
+## Monitoring, alerting, and operational runbooks (future production only)
+
+Nothing in this section is currently provisioned. The repository has no
+CloudWatch agent configuration, log groups, metric exporter/scraper, alarm,
+notification destination, or on-call/runbook system.
+
+**CloudWatch feasibility and cost:** Amazon RDS sends its standard instance
+metrics to CloudWatch by default at one-minute intervals; AWS documents 15
+days of availability for those data points. ElastiCache exposes cluster and
+node metrics in CloudWatch. These are service-level metrics, not NOVIQ
+application, Celery, or Beat telemetry. Collecting EC2/container logs and
+host metrics requires a configured CloudWatch agent plus IAM and network
+access. NOVIQ's `/metrics` endpoint is not automatically ingested: AWS's
+CloudWatch agent supports Prometheus scraping, but requires scrape-target and
+agent configuration. The agent's Classic custom metrics are billed as custom
+metrics, and its OpenTelemetry metric path is billed by ingestion volume.
+CloudWatch pricing varies by Region and feature. Cost drivers include log
+ingestion, storage and query scans, custom metrics, and alarms. AWS advertises
+some free-tier allowances but also states usage is charged at month end. This
+is not a verified no-card/no-billing option, and no free-tier allowance is
+treated as a hard ₹0 cap. Review the current
+[CloudWatch pricing](https://aws.amazon.com/cloudwatch/pricing/) and
+account-specific terms before any separately approved production use.
+Sources: [CloudWatch agent](https://docs.aws.amazon.com/AmazonCloudWatch/latest/monitoring/Install-CloudWatch-Agent.html),
+[Prometheus collection](https://docs.aws.amazon.com/AmazonCloudWatch/latest/monitoring/CloudWatch-Agent-PrometheusEC2.html),
+[RDS metrics](https://docs.aws.amazon.com/AmazonRDS/latest/UserGuide/monitoring-cloudwatch.html),
+[ElastiCache metrics](https://docs.aws.amazon.com/AmazonElastiCache/latest/dg/CloudWatchMetrics.html).
+
+**Signals to cover:** Track ALB target health, request errors and latency;
+RDS availability, connections, CPU, and storage; ElastiCache availability,
+connections, memory, and evictions; API request errors/latency; and Celery
+queue age/depth, task failures/retries, and worker availability. Verify Beat
+separately by confirming expected scheduled work is enqueued; a worker ping
+does not prove Beat is running. Several application and task signals are not
+currently exposed and require an explicitly designed collection path.
+
+**Alerts and runbooks:** Set thresholds tied to user impact, a named responder,
+severity, and an escalation path. Test alarm state transitions and the actual
+notification destination; an alarm without a working action is not a response
+process. Each runbook should include the relevant dashboard/log query,
+request/task identifiers, safe containment and rollback steps, data-preserving
+recovery checks, communications, and post-incident follow-up. Redact secrets
+and presigned URLs from every telemetry path. Estimate the chosen logs,
+metrics, query, alarm, and notification usage in the target Region before
+separately approving any AWS deployment.

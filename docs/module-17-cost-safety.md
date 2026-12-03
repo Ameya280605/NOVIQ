@@ -25,6 +25,11 @@ must not be created under it.
   Manager, CloudWatch, or SSM.
 - Any paid plan, paid add-on, trial that converts to paid, paid domain, or
   feature that requires billing.
+- CloudWatch is not an exception to the AWS exclusion: AWS documents free-tier
+  allowances, but pricing is Region- and feature-dependent and usage can be
+  billed at month end. No account-specific no-card/no-billing eligibility was
+  verified; do not treat a free tier, dashboard, or budget alert as a hard ₹0
+  cap. See [official CloudWatch pricing](https://aws.amazon.com/cloudwatch/pricing/).
 - AWS Secrets Manager and metered CloudTrail data-event logging are not
   approved for this deployment. AWS documents Secrets Manager charges by
   secret count and API calls; see its

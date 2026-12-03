@@ -172,6 +172,50 @@ recreation, but are not backups and do not protect against local disk loss.
 Make independent local exports and test restoration; no cloud backup or
 infrastructure is implied.
 
+## Local monitoring without additional services
+
+The existing Compose stack provides only basic health checks, process logs,
+and in-process HTTP metrics; it has no persistent monitoring database,
+dashboard, or alerting destination. The manual checks below do not provide
+automated monitoring or paging.
+
+Use the already-installed Docker CLI to inspect local status and live resource
+use without adding a hosted service:
+
+```text
+docker compose ps
+docker compose logs --follow --since 15m --timestamps api postgres redis worker beat
+docker stats
+```
+
+`docker compose ps` reports the configured health checks: PostgreSQL uses
+`pg_isready`, Redis uses `PING`, and the API checks `/health/live`. The API
+check is liveness only, not readiness. Worker and Beat have no Compose health
+checks; a running status does not prove that a worker is consuming jobs or
+that Beat is scheduling them. From the local host, probe
+`/health/live`, `/health/ready`, `/health/redis`, and `/health/worker`;
+`/health/ready` checks PostgreSQL, Redis, and a Celery worker, but not Beat.
+Use `/metrics` for the current Prometheus text-format HTTP request/error/
+latency metrics. They are held in process memory, reset on restart, and do
+not cover database, Redis, queue, task, Beat, or host measurements.
+
+For a manual incident check, note the response `X-Request-ID`, inspect
+`docker compose ps`, and review the recent logs for the affected service.
+Check migration completion, database/Redis health, worker activity, and
+whether expected periodic work appears in Beat/worker logs. Preserve the
+named volumes and make an export before any recovery action that could alter
+data. Logs and `docker stats` are not durable monitoring or alerting; the
+Compose file does not configure log retention or rotation. Docker documents
+that its default `json-file` logging driver does not rotate by default, so
+check the host's configured logging driver and disk space. The API port is
+published as `8000:8000`; do not expose this local demo to an untrusted
+network.
+
+References: Docker [`compose ps`](https://docs.docker.com/reference/cli/docker/compose/ps/),
+[`compose logs`](https://docs.docker.com/reference/cli/docker/compose/logs/),
+[`docker stats`](https://docs.docker.com/reference/cli/docker/container/stats/),
+and [logging-driver configuration](https://docs.docker.com/engine/logging/configure/).
+
 ## Independent health checks
 
 Check each dependency and process independently; an API readiness result alone
