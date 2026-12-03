@@ -5,15 +5,20 @@
 The permitted budget for the proposed student/demo deployment is **₹0**.
 There is no allowance for paid tiers, usage overages, trial conversion, or
 incidental spend. The proposed Render + Supabase + Upstash + Cloudflare R2 +
-GHCR stack is not guaranteed to fit that boundary; free allowances and
-eligibility must be checked against current provider terms and the account
-before use.
+GHCR stack has not been verified to meet the strict no-card/no-billing
+boundary. The provider audit in
+[module-17-zero-cost-deployment.md](./module-17-zero-cost-deployment.md)
+finds no verified hosted combination for the complete NOVIQ stack. Neon and
+Upstash document no-card free components, but they do not supply the complete
+stack. Supabase card and quota-exhaustion behavior still require account-level
+verification; Cloudflare R2 requires a subscription checkout and a primary
+payment method to purchase Cloudflare products.
 
 This budget does not apply to or authorize the production AWS architecture.
 AWS production resources are out of scope for this zero-cost proposal and
 must not be created under it.
 
-## Prohibited without explicit scope and budget approval
+## Prohibited for this deployment
 
 - AWS resources of any kind for this student deployment, including EC2,
   Auto Scaling, ALB, NAT Gateway, RDS, ElastiCache, S3, ECR, ACM, Secrets
@@ -30,11 +35,12 @@ must not be created under it.
    resource limits, inactivity policies, and overage behavior for every
    provider. Record links and the date checked outside secrets; re-check when
    provider terms change.
-2. Do not enable a paid tier. If a provider requires payment-card registration
-   or billing activation, pause deployment until the account owner separately
-   approves that specific requirement; do not register the card or activate
-   billing before approval. Approval does not change the **₹0** budget. A
-   billing alert or budget notification is not a hard spending cap.
+2. Do not enable a paid tier, add a payment method, or activate billing. If a
+   provider requires any of these to create or retain a required resource,
+   reject it for this deployment. A later change in scope and budget must be
+   documented separately; an account-level exception does not change this
+   **₹0** budget. A billing alert or budget notification is not a hard
+   spending cap.
 3. Turn off auto-upgrade and other billable options where available. Confirm
    whether exceeding a free allowance blocks, throttles, pauses, or bills.
    Reject the provider if accidental charges cannot be reliably prevented or
@@ -66,8 +72,17 @@ must not be created under it.
 
 ## Unresolved cost decisions
 
-Provider-specific free limits, overage actions, payment-method requirements,
-resource sleep/pause policy, persistent storage, build minutes, data egress,
-retention, and eligibility remain unverified. Until each is verified against
-current official terms and the target account, the zero-cost deployment is a
-proposal only and must not be represented as guaranteed ₹0.
+Account-specific eligibility, payment-method requirements where public
+documentation is inconclusive, actual quotas, and behavior at quota boundaries
+remain unverified. The provider-documented limits and blockers checked for
+this audit are summarized in
+[module-17-zero-cost-deployment.md](./module-17-zero-cost-deployment.md).
+Until every required component is verified against current official terms and
+the target account, the zero-cost deployment must not be represented as
+guaranteed ₹0.
+
+The official provider documentation checked for the current audit is linked
+in [module-17-zero-cost-deployment.md](./module-17-zero-cost-deployment.md).
+In particular, free-plan labels are not proof of no-billing: some plans
+suspend or reject requests at a quota, while others can bill overages if a
+payment method is present. Do not provision hosted services under this audit.

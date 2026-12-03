@@ -1,14 +1,15 @@
-# Module 17: Proposed Zero-Cost Student Deployment
+# Module 17: Strict ₹0 Hosted Deployment Audit
 
 ## Scope
 
-This is a provider audit for a non-production student/demo deployment. It is
-not the production AWS architecture in
+This is a provider audit for a non-production student/demo deployment.
+Official provider documentation was checked on 2026-12-03; plan terms and
+account-specific requirements can change. This is not the production AWS architecture in
 [module-17-aws-architecture.md](./module-17-aws-architecture.md), does not
 change the NOVIQ application, and does not establish a provider combination
 that can run the complete NOVIQ stack continuously for ₹0 without a payment
 card. No verified provider currently supports the complete stack under those
-strict rules.
+strict no-card, no-billing rules. No provider was provisioned or live-tested.
 
 Provider plans, free allowances, eligibility, service availability, usage
 metering, and terms change. Verify current official plan documentation and
@@ -27,30 +28,88 @@ requirements or overage outcome cannot be established, do not deploy.
 
 | Provider | Audit status | Conditions and limitations |
 | --- | --- | --- |
-| Supabase | Conditional candidate for PostgreSQL. | Verify payment-card requirements, no-cost eligibility and limits, pause/compute behavior, SSL, connection limits, SQLAlchemy/psycopg compatibility, and Alembic migrations with the chosen direct or pooled DSN. Supabase Storage is not a drop-in fit for NOVIQ's current S3 upload request; see the encryption-header limitation below. |
-| Upstash | Conditional candidate for Redis. | Verify payment-card requirements, no-cost eligibility and limits, TLS/protocol settings, connection limits, persistence/eviction, quota-exhaustion behavior, and Celery compatibility. |
-| GitHub Container Registry (GHCR) | Conditional candidate for container images. | Verify account/package eligibility, payment requirements, storage and transfer limits, permissions, retention, and any applicable charges or terms. Keep private images private and use host-managed secrets for registry credentials. |
-| Northflank | Rejected for the strict no-card requirement. | The audited signup/deployment flow requires a payment method. Do not proceed under the strict ₹0/no-card rule. Re-check only if the provider changes that requirement. |
-| Back4app | Rejected for this deployment. | The available deployment uses a temporary URL and has limited resources, so it does not meet the intended deployment needs. |
-| Compute and object storage providers not listed above | Unverified; not approved as part of a complete stack. | Do not assume Render, Cloudflare R2, or any other provider satisfies the strict no-card/₹0 conditions without verifying current account-specific requirements, compatibility, and overage behavior. |
+| Neon | Conditional candidate for PostgreSQL only. | Neon documents a Free plan with no credit card and no billed overages: 1 GB per project, 100 CU-hours/month, 5 GB public transfer, scale-to-zero after 5 minutes, and compute suspension when monthly compute or transfer limits are reached. It provides a 6-hour instant-restore history and one manual snapshot, not an independent off-site backup. Verify migration/recovery procedures and the connection configuration below. [Plan limits](https://neon.com/faqs/free-plan-limits-and-quotas), [free plan](https://neon.com/faqs/managed-postgres-databases-free-tier). |
+| Supabase | Conditional candidate for PostgreSQL only; not a viable document-storage endpoint for the current client. | Free-plan limits include 500 MB database size per project; projects with low activity may pause after 7 days. Free projects have no downloadable managed backups; Supabase recommends user-managed exports. Public docs reviewed here do not conclusively establish the account's card requirement or all over-limit outcomes, so verify both before considering even a database-only deployment. [Billing](https://supabase.com/docs/guides/platform/billing-on-supabase), [pausing](https://supabase.com/docs/guides/platform/free-project-pausing), [backups](https://supabase.com/docs/guides/platform/backups). |
+| Upstash | Conditional candidate for Redis only. | Its Free Redis tier is documented as $0 with no credit card, 250 MB, 500K commands/month, and 10 GB/month bandwidth. Exceeding the free command limit requires a paid upgrade; with no payment method, do not assume commands continue to succeed. Verify Celery workload behavior at the limits. [Pricing and billing](https://upstash.com/docs/redis/overall/billing), [limit behavior](https://upstash.com/docs/redis/troubleshooting/max_requests_limit). |
+| GitHub Container Registry (GHCR) | Conditional candidate for container images only. | GitHub currently documents Container registry image storage and bandwidth as free. Other private GitHub Packages usage has plan quotas; without a valid payment method, usage is blocked at quota, while paid overages are possible with a payment method. Confirm the package type and current policy; keep packages private and restrict credentials. [GitHub Packages billing](https://docs.github.com/en/billing/concepts/product-billing/github-packages). |
+| Render | Rejected for the complete NOVIQ stack. | The documented Free service types exclude background workers; free web services sleep after 15 minutes idle and use a shared monthly instance-hour allowance. Free Postgres expires after 30 days and has no backups. Over-limit bandwidth/build usage can be billed if a payment method exists, or services/builds can be suspended without one. These limits do not support the required always-available API, worker, Beat, and recoverable database combination. [Free services](https://render.com/docs/free), [background workers](https://render.com/docs/background-workers). |
+| Cloudflare R2 | Rejected under strict no-card/no-billing rules and incompatible with the current upload request. | R2 requires an account subscription checkout; Cloudflare requires a primary payment method to purchase products. Its free allowance is monthly and usage above it is billable. Its S3 API also marks the app's `x-amz-server-side-encryption` header unsupported for `PutObject`. [Getting started](https://developers.cloudflare.com/r2/get-started/), [billing profile](https://developers.cloudflare.com/billing/get-started/create-billing-profile/), [pricing](https://developers.cloudflare.com/r2/pricing/), [S3 API compatibility](https://developers.cloudflare.com/r2/api/s3/api/). |
+| Northflank | Rejected for the strict no-card requirement. | Northflank says all users must add a payment method before creating resources, regardless of plan. [Pricing and billing](https://northflank.com/docs/v1/application/billing/pricing-on-northflank). |
+| Back4app | Rejected for the temporary-account deployment path audited. | Back4app documents that the no-account-connected MCP flow creates a temporary account lasting 24 hours, limited to one app on the Free plan and buildpack deployment. This does not establish suitability of its separately managed account plans. [MCP deployment flow](https://www.back4app.com/docs/mcp-server). |
 
 These conditional candidates cover only individual components; combining them
 does not make the complete NOVIQ stack verified or deployable within the
-strict budget. In particular, NOVIQ also needs API hosting, a Celery worker,
-Celery Beat, PostgreSQL, Redis, and document storage.
+strict budget. NOVIQ requires API hosting, a Celery worker, Celery Beat,
+PostgreSQL, Redis, and document storage. No hosted combination has been
+verified to provide all of these without a card, billing exposure, or a
+required unsupported API behavior.
 
-### Supabase S3 encryption-header limitation
+## PostgreSQL, Alembic, tenancy, and recovery
 
-NOVIQ's current S3 storage request path uses the `AES256`
-`x-amz-server-side-encryption` header. Supabase's published
-[S3 compatibility table](https://supabase.com/docs/guides/storage/s3/compatibility)
-marks `x-amz-server-side-encryption` unsupported for `PutObject` and
-`CreateMultipartUpload`. Therefore Supabase Storage is not compatible with
-that request path as-is; do not assume an upload will succeed or omit the
-header silently. Treat Supabase as a conditional database candidate, and do
-not use its S3 endpoint for NOVIQ documents unless a compatible, explicitly
-validated approach is approved. This API limitation does not make a claim
-about Supabase's separate at-rest encryption protections.
+The repository currently creates its SQLAlchemy engine with
+`create_engine(DATABASE_URL)` in `backend/app/database.py`. It does not set
+TLS options or stale-connection checks in code; require TLS in the provider DSN
+and test the selected network path. The dependency range allows SQLAlchemy 2.x
+and installs psycopg 3. Alembic reads the same `DATABASE_URL` in
+`alembic/env.py` and uses `NullPool`, which suits a one-off migration process,
+but the app and migration cannot currently select separate URLs.
+
+- **Neon:** Its official SQLAlchemy guide documents SQLAlchemy, psycopg 3, and
+  Alembic. It recommends a pooled URL for the application and a direct,
+  unpooled URL for Alembic migrations; its example also configures stale
+  connection checks for scale-to-zero. NOVIQ currently has one shared
+  `DATABASE_URL` and no `pool_pre_ping`/`pool_recycle` options. Treat Neon as
+  conditional until a compatible connection arrangement and migration run
+  are validated. [Neon SQLAlchemy guide](https://neon.com/docs/guides/sqlalchemy).
+- **Supabase:** Supabase recommends direct connections for persistent
+  backends and migrations; direct connections are IPv6 unless an IPv4 add-on
+  is enabled. Its shared session pooler is the IPv4 alternative; transaction
+  mode does not support prepared statements. Match the hosting network to
+  the DSN and test `alembic upgrade head` before relying on it.
+  [Connection methods and limitations](https://supabase.com/docs/guides/database/connecting-to-postgres).
+
+Tenant isolation in this repository is application-enforced: routes use
+tenant-scoped authorization and filters, and document relationships include
+composite tenant foreign keys. No PostgreSQL row-level-security policies are
+defined in the checked migrations/application. Do not expose a privileged
+database connection or Supabase Data API directly to clients; managed
+PostgreSQL does not automatically provide NOVIQ tenant isolation. Review API
+and worker access paths before any hosted use.
+
+Backup and recovery are blockers to treating a free database as durable:
+Supabase does not provide downloadable backups on Free, and database backups
+do not include Storage objects; Neon Free offers only its documented short
+instant-restore history and one manual snapshot. Arrange independent database
+and object exports and test restoration before storing anything that must be
+kept. Do not rely on provider availability or quotas as a recovery plan.
+
+## S3-compatible storage and request-header compatibility
+
+The current implementation in `backend/app/services/s3_storage.py` creates
+AWS Signature Version 4 presigned requests, uses the boto3 credential chain,
+and supports `PutObject`, `GetObject`, `HeadObject`, and `DeleteObject`.
+Presigned uploads require `Content-Type` and, by default,
+`x-amz-server-side-encryption: AES256`; when a KMS key is configured they also
+require `x-amz-server-side-encryption-aws-kms-key-id`. The service reads
+encryption metadata but its upload verification checks only content type and
+size, not the returned encryption value.
+
+Both proposed hosted S3 endpoints have a documented incompatibility with the
+signed upload as implemented:
+
+- Supabase Storage marks `x-amz-server-side-encryption` unsupported for
+  `PutObject` and `CreateMultipartUpload`.
+  [Supabase S3 compatibility](https://supabase.com/docs/guides/storage/s3/compatibility).
+- Cloudflare R2 marks both `x-amz-server-side-encryption` and the KMS key
+  header unsupported for `PutObject`. R2's documented SSE-C headers are a
+  different mechanism and are not what NOVIQ sends.
+  [R2 S3 API compatibility](https://developers.cloudflare.com/r2/api/s3/api/).
+
+Therefore neither endpoint is a drop-in document-storage candidate. Do not
+silently remove the signed header or send documents to either service without
+an explicitly approved compatible design and end-to-end testing. This is an
+API compatibility finding, not a claim about either provider's internal
+at-rest encryption.
 
 Use the existing application environment-variable contract where supported:
 `DATABASE_URL`, `JWT_SECRET_KEY`, `REDIS_URL`, `CELERY_BROKER_URL`,
@@ -104,11 +163,14 @@ scheduled work.
 
 ## Local Docker Compose fallback
 
-When no provider combination satisfies the strict ₹0/no-card requirements,
-use the existing [Docker Compose configuration](../compose.yaml) for a local
-demo instead of provisioning cloud services. This keeps the API, worker, Beat,
-database, and Redis on the local development setup and avoids representing an
-unverified hosted stack as zero-cost.
+When no provider combination satisfies the strict ₹0/no-card/no-billing
+requirements, use the existing [Docker Compose configuration](../compose.yaml)
+for a local demo instead of provisioning cloud services. It runs the API,
+worker, Beat, PostgreSQL, Redis, and a one-shot Alembic migration locally.
+Compose's named PostgreSQL and Redis volumes persist across container
+recreation, but are not backups and do not protect against local disk loss.
+Make independent local exports and test restoration; no cloud backup or
+infrastructure is implied.
 
 ## Independent health checks
 
@@ -140,8 +202,9 @@ way that triggers billing.
 - Keep database, Redis, storage, and registry credentials in provider-managed
   secrets. Use separate, least-privilege credentials and rotate them after
   accidental exposure.
-- Restrict the database to backend use and use TLS. Make the R2 bucket private;
-  document delivery should use the existing short-lived presigned URL flow.
+- Restrict the database to backend use and use TLS. Do not use a hosted S3
+  endpoint for document delivery until its request-header compatibility has
+  been verified against the current short-lived presigned URL flow.
 - Apply provider-appropriate health checks and inspect usage dashboards
   frequently. Free quotas and their counters are provider-specific.
 - Do not assume provider backups, durability, uptime, or support are included
@@ -149,13 +212,10 @@ way that triggers billing.
 
 ## Verification gates
 
-Before any future deployment, verify plan eligibility, account-specific
-usage and payment-card requirements, trial conversion, automatic upgrades and
-overage settings, region/network compatibility, TLS and connection strings,
-compute availability for separate API/worker/Beat processes, Supabase SSL,
-connection pooling, SQLAlchemy/psycopg and Alembic compatibility, database
-access and backups, Upstash limits and Celery compatibility, document-storage
-S3 request/header compatibility, GHCR image limits/authentication, and
-separate API, database, Redis, worker, and Beat health checks. Do not proceed
-unless the complete stack is verified to meet the strict ₹0/no-card rules and
-no required service has uncertain billable overage behavior.
+Before any future deployment, verify account-specific card and payment-method
+requirements, billing activation, quota-exhaustion behavior, TLS and network
+connectivity, API/worker/Beat availability, PostgreSQL connection and Alembic
+compatibility, tenant enforcement, independent database and object recovery,
+Upstash limits and Celery behavior, all S3 operations and signed headers,
+GHCR access/limits, and service health checks. Do not proceed unless every
+required component is verified to meet the strict ₹0/no-card/no-billing rules.
