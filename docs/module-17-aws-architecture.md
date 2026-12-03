@@ -27,11 +27,17 @@ select a region, or imply that any AWS account or budget is available.
   guidance.
 - **Egress:** Private application subnets need controlled outbound connectivity
   for required external services and image/patch retrieval. A NAT Gateway per
-  AZ is the resilient pattern; NAT gateways and data transfer can incur costs.
-  Evaluate VPC endpoints where appropriate, including the S3 gateway endpoint
-  and   interface endpoints for ECR, CloudWatch Logs, Secrets Manager, and Systems
-  Manager. These endpoints also have configuration and, in some cases, cost
-  implications.
+  AZ is the resilient pattern, but each NAT gateway is charged hourly and per
+  GB processed. Interface VPC endpoints are charged per endpoint-AZ-hour and
+  per GB processed; the S3 gateway endpoint has no additional endpoint
+  charge. Other service and data-transfer charges still apply. Evaluate VPC
+  endpoints for S3, ECR, CloudWatch Logs, Secrets Manager, and Systems
+  Manager, verifying the required service endpoints, policies, and regional
+  support (including Systems Manager messaging endpoints). Sources: [NAT
+  gateway pricing](https://docs.aws.amazon.com/vpc/latest/userguide/nat-gateway-pricing.html),
+  [interface endpoint pricing](https://docs.aws.amazon.com/vpc/latest/privatelink/privatelink-access-aws-services.html),
+  [S3 gateway endpoints](https://docs.aws.amazon.com/vpc/latest/privatelink/vpc-endpoints-s3.html),
+  [Systems Manager VPC endpoints](https://docs.aws.amazon.com/systems-manager/latest/userguide/setup-create-vpc.html).
 - **Administration:** Keep instances private and use Systems Manager (SSM)
   Session Manager and Run Command instead of opening SSH to the internet.
   Provide the required SSM connectivity through endpoints or the approved
@@ -131,11 +137,14 @@ authorization to create resources:
   [rotation](https://docs.aws.amazon.com/secretsmanager/latest/userguide/rotating-secrets.html),
   and [pricing](https://aws.amazon.com/secrets-manager/pricing/).
 
-CloudTrail and other audit logging must be explicitly configured and
-reviewed; do not assume S3 object-level events are available unless those
-data events are enabled. Any added audit service or data-event usage must be
-costed and approved separately. This proposal does not provision IAM roles,
-secrets, logging, or AWS resources.
+CloudTrail Event history is available by default and provides 90 days of
+management events per Region at no charge; it is not an ongoing archive and
+does not include S3 object-level data events. Trails and event data stores do
+not log data events by default, and additional charges apply when enabled.
+Plan and review any persistent audit destination and data-event selectors
+separately. Sources: [CloudTrail event history](https://docs.aws.amazon.com/awscloudtrail/latest/userguide/view-cloudtrail-events.html)
+and [CloudTrail data events](https://docs.aws.amazon.com/awscloudtrail/latest/userguide/logging-data-events-with-cloudtrail.html).
+This proposal does not provision IAM roles, secrets, logging, or AWS resources.
 
 ## Monitoring, alerting, and operational runbooks (future production only)
 

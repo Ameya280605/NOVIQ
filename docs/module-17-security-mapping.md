@@ -44,11 +44,13 @@ the following response without recording secret values in tickets or logs:
    Replacing `JWT_SECRET_KEY` invalidates existing tokens; require users to
    authenticate again. Do not flush Redis as a shortcut because it may delete
    queued work or rate-limit state.
-4. Review GitHub workflow/package activity and provider access logs. For AWS,
-   inspect available CloudTrail management events and any configured S3 data
-   events; do not assume object-level access was logged unless data events
-   were enabled. Data-event delivery is billed
-   ([CloudTrail pricing](https://aws.amazon.com/cloudtrail/pricing/)).
+4. Review GitHub workflow/package activity and provider access logs. AWS
+   CloudTrail Event history provides 90 days of management events by default,
+   but not S3 object-level data events. Trails and event data stores do not
+   log data events by default; enabling them adds charges. Do not infer that
+   object access was logged unless data events were configured
+   ([CloudTrail event history](https://docs.aws.amazon.com/awscloudtrail/latest/userguide/view-cloudtrail-events.html),
+   [data events and pricing](https://docs.aws.amazon.com/awscloudtrail/latest/userguide/logging-data-events-with-cloudtrail.html)).
    Check that old credentials fail, assess any data access or changes, and
    document the timeline and remediation.
 5. Under the strict ₹0/no-card/no-billing boundary, do not create paid
