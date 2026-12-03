@@ -25,6 +25,13 @@ must not be created under it.
   Manager, CloudWatch, or SSM.
 - Any paid plan, paid add-on, trial that converts to paid, paid domain, or
   feature that requires billing.
+- AWS Secrets Manager and metered CloudTrail data-event logging are not
+  approved for this deployment. AWS documents Secrets Manager charges by
+  secret count and API calls; see its
+  [official pricing](https://aws.amazon.com/secrets-manager/pricing/) and
+  CloudTrail's [data-event pricing](https://aws.amazon.com/cloudtrail/pricing/).
+  See also the future-production boundaries in
+  [module-17-aws-architecture.md](./module-17-aws-architecture.md).
 - Automatic upgrades, autoscaling beyond confirmed free allowances, paid
   backups, paid persistent disks, premium egress, or increased quota purchases.
 - Sending real customer/production data or sensitive documents to a demo stack.
