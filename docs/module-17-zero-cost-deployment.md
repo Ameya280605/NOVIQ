@@ -2,12 +2,13 @@
 
 ## Scope
 
-This is a proposal for a non-production student/demo deployment using Render,
-Supabase, Upstash, Cloudflare R2, and GitHub Container Registry (GHCR). It is
+This is a provider audit for a non-production student/demo deployment. It is
 not the production AWS architecture in
 [module-17-aws-architecture.md](./module-17-aws-architecture.md), does not
-change the NOVIQ application, and is not a promise that this stack can run
-continuously for ₹0.
+change the NOVIQ application, and does not establish a provider combination
+that can run the complete NOVIQ stack continuously for ₹0 without a payment
+card. No verified provider currently supports the complete stack under those
+strict rules.
 
 Provider plans, free allowances, eligibility, service availability, usage
 metering, and terms change. Verify current official plan documentation and
@@ -22,23 +23,42 @@ stopped. Disable automatic upgrades and billable overages where possible.
 Notifications and budget alerts are not hard spending caps. If the payment
 requirements or overage outcome cannot be established, do not deploy.
 
-## Proposed service mapping
+## Provider audit outcome
 
-| Provider | Proposed use | Checks before attempting deployment |
+| Provider | Audit status | Conditions and limitations |
 | --- | --- | --- |
-| Render | Deploy the FastAPI container as the public web service; use separate process services for Celery worker and Celery Beat if the plan supports them. | Verify free-plan service types, sleep/scale-to-zero behavior, deployment limits, outbound networking, health checks, and whether a worker can run continuously without a paid plan. |
-| Supabase | Hosted PostgreSQL for NOVIQ relational data. | Verify project pause/compute behavior, connection limits, supported PostgreSQL features/version, SSL mode, backup/restore access, and whether use remains within no-cost limits. Check direct versus pooled connection strings and pooler mode for SQLAlchemy/psycopg compatibility; confirm Alembic migrations work with the selected connection and use a direct or migration-compatible connection if needed. Keep database access server-side; do not expose privileged credentials to a browser. |
-| Upstash | Managed Redis for Celery broker/result state and the application's rate-limit/cache usage. | Verify protocol/TLS settings, connection limits, persistence/eviction behavior, throughput/request quota, and what happens when an allowance is exhausted. Confirm Celery-compatible Redis behavior for the selected plan. |
-| Cloudflare R2 | Private object storage for documents using its S3-compatible API. | Verify current no-cost limits and overage behavior, private bucket controls, R2 S3 credentials and how boto3's standard credential chain receives them, the account-specific S3 endpoint, and the required signing region. Test boto3 signature version and presigned upload/download URL behavior from the actual client, including URL expiry, content-type and encryption headers. Confirm support for the `AES256` server-side encryption header used by NOVIQ and do not configure a KMS key unless the provider supports that request. |
-| GitHub Container Registry (GHCR) | Store the built container image used by Render. | Verify package visibility, storage and transfer limits, organization/account permissions, retention, and any charges or terms for the intended use. Keep private images private and configure registry credentials through the hosting provider's secret facility. |
+| Supabase | Conditional candidate for PostgreSQL. | Verify payment-card requirements, no-cost eligibility and limits, pause/compute behavior, SSL, connection limits, SQLAlchemy/psycopg compatibility, and Alembic migrations with the chosen direct or pooled DSN. Supabase Storage is not a drop-in fit for NOVIQ's current S3 upload request; see the encryption-header limitation below. |
+| Upstash | Conditional candidate for Redis. | Verify payment-card requirements, no-cost eligibility and limits, TLS/protocol settings, connection limits, persistence/eviction, quota-exhaustion behavior, and Celery compatibility. |
+| GitHub Container Registry (GHCR) | Conditional candidate for container images. | Verify account/package eligibility, payment requirements, storage and transfer limits, permissions, retention, and any applicable charges or terms. Keep private images private and use host-managed secrets for registry credentials. |
+| Northflank | Rejected for the strict no-card requirement. | The audited signup/deployment flow requires a payment method. Do not proceed under the strict ₹0/no-card rule. Re-check only if the provider changes that requirement. |
+| Back4app | Rejected for this deployment. | The available deployment uses a temporary URL and has limited resources, so it does not meet the intended deployment needs. |
+| Compute and object storage providers not listed above | Unverified; not approved as part of a complete stack. | Do not assume Render, Cloudflare R2, or any other provider satisfies the strict no-card/₹0 conditions without verifying current account-specific requirements, compatibility, and overage behavior. |
+
+These conditional candidates cover only individual components; combining them
+does not make the complete NOVIQ stack verified or deployable within the
+strict budget. In particular, NOVIQ also needs API hosting, a Celery worker,
+Celery Beat, PostgreSQL, Redis, and document storage.
+
+### Supabase S3 encryption-header limitation
+
+NOVIQ's current S3 storage request path uses the `AES256`
+`x-amz-server-side-encryption` header. Supabase's published
+[S3 compatibility table](https://supabase.com/docs/guides/storage/s3/compatibility)
+marks `x-amz-server-side-encryption` unsupported for `PutObject` and
+`CreateMultipartUpload`. Therefore Supabase Storage is not compatible with
+that request path as-is; do not assume an upload will succeed or omit the
+header silently. Treat Supabase as a conditional database candidate, and do
+not use its S3 endpoint for NOVIQ documents unless a compatible, explicitly
+validated approach is approved. This API limitation does not make a claim
+about Supabase's separate at-rest encryption protections.
 
 Use the existing application environment-variable contract where supported:
 `DATABASE_URL`, `JWT_SECRET_KEY`, `REDIS_URL`, `CELERY_BROKER_URL`,
 `CELERY_RESULT_BACKEND`, `AWS_REGION`, `S3_BUCKET_NAME`, and
 `AWS_S3_ENDPOINT_URL`. The S3 client uses boto3's standard AWS credential
-provider chain and emits S3-style presigned requests; confirm the correct
-provider credential names and API compatibility for R2 before relying on
-document uploads. Never bake these values into an image or commit them.
+provider chain and emits S3-style presigned requests. Verify provider
+credentials, endpoint, signing region, and API compatibility before relying
+on document uploads. Never bake these values into an image or commit them.
 
 ### Supabase database and migrations
 
@@ -82,6 +102,14 @@ record that as a limitation and defer deployment or use only a local Compose
 demo. Do not combine processes in a way that masks liveness or silently omits
 scheduled work.
 
+## Local Docker Compose fallback
+
+When no provider combination satisfies the strict ₹0/no-card requirements,
+use the existing [Docker Compose configuration](../compose.yaml) for a local
+demo instead of provisioning cloud services. This keeps the API, worker, Beat,
+database, and Redis on the local development setup and avoids representing an
+unverified hosted stack as zero-cost.
+
 ## Independent health checks
 
 Check each dependency and process independently; an API readiness result alone
@@ -121,12 +149,13 @@ way that triggers billing.
 
 ## Verification gates
 
-Before deployment, verify plan eligibility, account-specific usage and
-payment-card requirements, trial conversion, automatic upgrades and overage
-settings, region/network compatibility, TLS and connection strings, Render
-process availability, Supabase SSL, connection pooling, SQLAlchemy/psycopg and
-Alembic compatibility, database access and backups, Upstash limits and Celery
-compatibility, R2 boto3 credentials/endpoint/signing region/presigned URL
-compatibility, GHCR image limits/authentication, and separate API, database,
-Redis, worker, and Beat health checks. Do not proceed if any required service
-has uncertain billable overage behavior.
+Before any future deployment, verify plan eligibility, account-specific
+usage and payment-card requirements, trial conversion, automatic upgrades and
+overage settings, region/network compatibility, TLS and connection strings,
+compute availability for separate API/worker/Beat processes, Supabase SSL,
+connection pooling, SQLAlchemy/psycopg and Alembic compatibility, database
+access and backups, Upstash limits and Celery compatibility, document-storage
+S3 request/header compatibility, GHCR image limits/authentication, and
+separate API, database, Redis, worker, and Beat health checks. Do not proceed
+unless the complete stack is verified to meet the strict ₹0/no-card rules and
+no required service has uncertain billable overage behavior.
