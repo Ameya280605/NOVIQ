@@ -70,9 +70,10 @@ select a region, or imply that any AWS account or budget is available.
 ## NOVIQ process layout and deployment notes
 
 1. Build the existing container and publish it to ECR using a controlled CI
-   identity. No GitHub Actions workflow is currently tracked in this
-   repository. If one is introduced, prefer GitHub OIDC over long-lived AWS
-   keys, restrict the role trust to the exact repository and branch or
+   identity. A backend GitHub Actions workflow is tracked, but it runs tests,
+   Ruff, and mypy only; it does not build/publish images or deploy to AWS. For
+   any separately approved AWS workflow, prefer GitHub OIDC over long-lived
+   AWS keys, restrict the role trust to the exact repository and branch or
    protected environment, grant minimum per-job `GITHUB_TOKEN` permissions,
    and pin third-party actions to verified full commit SHAs. Do not put
    runtime secrets in the image or build arguments. See GitHub's

@@ -3,6 +3,8 @@
 **Review date:** 2026-12-03  
 **Review type:** Read-only documentation and repository implementation review.
 
+**Targeted update:** 2026-12-04 — reconciled CI, dependency-lock, release-documentation, and Docker-image metadata claims. AWS deployment and account-state findings remain unchanged.
+
 ## Final verdict
 
 - **Hosted deployment under strict ₹0/no-card/no-billing rules: Blocked.** No
@@ -55,7 +57,7 @@ inspected.
 | Zero-cost hosted provider coverage | **Blocked** | The provider audit retains only component-level conditional candidates (Neon/Supabase for PostgreSQL, Upstash for Redis, GHCR for images). It rejects the audited Northflank and Back4app paths and documents Cloudflare R2 payment-method and SSE-header blockers. Supabase card/quota behavior remains account-dependent. No combination is verified for the full NOVIQ service set. See [module-17-zero-cost-deployment.md](./module-17-zero-cost-deployment.md). |
 | AWS network and application architecture | **Planned** | The two-AZ VPC, ALB, private application/data subnets, EC2, RDS, ElastiCache, S3, ECR, and SSM design is prose only; no IaC is tracked, and live account state was not inspected. Region, CIDRs, security groups, DNS, certificates, endpoint policies, egress, scaling, and RTO/RPO are undecided. NAT gateways are billed hourly and per GB; interface endpoints are billed per AZ-hour and processed GB. S3 gateway endpoints have no additional endpoint charge, but other service/data-transfer costs remain. |
 | AWS IAM and secrets | **Planned** | boto3 uses its standard credential provider chain, but no AWS role, policy, trust relationship, Secrets Manager integration, or secret rotation is defined in repository code/configuration. Live account state was not inspected. Least-privilege runtime, migration, CI/deployment, rotation, and human roles are architecture requirements only. |
-| Docker image and release supply chain | **Partially Implemented** | The image uses a non-root user and excludes `.env` from the build context. The base image tag is mutable; `requirements.txt` uses version ranges without a lock/hash file. No tracked GitHub Actions workflows, IaC, registry release process, image scan/signing, or rollback workflow were found. See [Dockerfile](../Dockerfile), [.dockerignore](../.dockerignore), and [requirements.txt](../requirements.txt). |
+| Docker image and release supply chain | **Partially Implemented** | The image uses a non-root user, excludes `.env`, and sets OCI version/revision labels from build arguments. `python:3.12-slim` remains a mutable base tag. `requirements.txt` remains the range input, but [requirements.lock](../requirements.lock) and [requirements-dev.lock](../requirements-dev.lock) provide hash-locked installs, and Docker installs the runtime lock. [Backend CI](../.github/workflows/backend-ci.yml) runs tests, Ruff, and mypy on PRs and pushes to `main`; it does not build or publish images. SemVer, annotated tags, image digests, and migration rollback are documented in [the release process](./module-18-release-process.md) and [the migration guide](./module-18-migration-rollback.md). No registry publishing/deployment workflow, IaC, image/dependency scanning, signing, or artifact provenance is configured. See [Dockerfile](../Dockerfile), [.dockerignore](../.dockerignore), and [requirements.txt](../requirements.txt). |
 | Logging, health, and metrics | **Partially Implemented** | Request IDs are returned and attached as log-record extras, but no repository formatter/exporter proves those fields reach a durable sink. Middleware records generic 500 status/outcome without traceback and suppresses logger failures. `/health/ready` checks PostgreSQL, Redis, and Celery worker ping, not Beat. `/metrics` exposes only in-memory HTTP counters/errors/latency; data resets on restart and is not aggregated across processes. There is no queue/task/Beat/host telemetry, alerting, or notification configuration. See [middleware.py](../backend/app/middleware.py), [metrics.py](../backend/app/metrics.py), and [health_routes.py](../backend/app/routes/health_routes.py). |
 | Backups, recovery, and continuity | **Blocked** | Local volumes are not backups. No repository configuration or test evidence establishes independent database/object-storage backups, a tested restore, recovery objective, retention policy, or production failover procedure. The free-provider review documents database and storage recovery limitations. AWS RDS backups and Multi-AZ are future configuration requirements, not current safeguards; confirm current backup allowances and charges if AWS is separately approved. |
 | Incident response and runbooks | **Partially Implemented** | [module-17-security-mapping.md](./module-17-security-mapping.md) documents future credential containment/rotation steps. No repository configuration implements rotation workflows or monitoring alerts, and service-specific responders, escalation schedules, and tested operational runbooks are not evidenced. CloudTrail Event history is available by default in AWS for 90 days of management events, but not S3 object data events; trails/event data stores do not log data events by default, and enabling them incurs charges. |
@@ -91,9 +93,9 @@ inspected.
    compatible hosted storage path, private bucket policy, content inspection,
    or tested object recovery is established.
 3. **No production deployment foundation:** AWS network, IAM, secrets,
-   compute, managed data services, CI/CD, and rollback are unimplemented.
-   The architecture has no selected Region, costed topology, or validated
-   RTO/RPO.
+   compute, managed data services, image publishing, and deployment automation
+   are unimplemented. Backend CI exists but does not deploy. The architecture
+   has no selected Region, costed topology, or validated RTO/RPO.
 4. **Incomplete security boundaries:** Tenant isolation relies on application
    checks rather than RLS; production identity/policies are absent; secrets
    are environment-based; Redis/Celery transport security is not configured
@@ -104,9 +106,10 @@ inspected.
    Celery; worker/Beat, queue, database, and Redis service metrics/alerts are
    missing. Readiness does not check Beat.
 6. **Recovery and supply chain:** No restore drill or independent object and
-   database backups are evidenced. Dependency ranges and a mutable base-image
-   tag reduce reproducibility; no CI workflow or dependency/image scanning
-   configuration is tracked.
+   database backups are evidenced. Hash-locked dependency files are now
+   present, but `python:3.12-slim` remains mutable. Backend CI is tracked, but
+   no image/dependency scanning, signing, provenance, image publishing, or
+   deployment workflow is configured.
 
 ## Prioritized future production roadmap
 
@@ -128,10 +131,11 @@ separate budget, payment-method, and provisioning authorization is approved.
    and secret storage/rotation. Validate tenant authorization across routes
    and tasks; decide whether to add RLS. Resolve upload content validation
    and encryption-header compatibility.
-4. **P3 — Make releases reproducible:** Lock and hash dependencies, pin the
-   container base by digest, add protected CI with least-privilege
-   permissions, tests, image/dependency scanning, artifact provenance, and a
-   documented deploy/rollback and serialized Alembic process.
+4. **P3 — Complete the release supply chain:** Dependency locks, backend CI,
+   and release/tag/digest documentation are present. Still pin and refresh the
+   container base by digest; verify branch and tag protections; add
+   image/dependency scanning and artifact provenance; and implement reviewed
+   image publishing, deployment, and serialized migration/rollback workflows.
 5. **P4 — Prove data safety:** Configure independent encrypted database and
    object backups, retention, least-privilege restore access, and perform
    timed restore/failover drills against the approved RPO/RTO.
