@@ -39,11 +39,43 @@ the exact image associated with the source commit and migration head.
 
 ## Docker image references
 
-Use the immutable digest reference
-`<registry>/<image>@sha256:<image digest>` when identifying a release image.
-Do not use `latest` as a release or deployment reference. A version tag may
-help people find an image, but it is mutable and must not replace the digest
-in release records or deployment configuration.
+Build release images from the annotated Git release tag and pass the tag and
+full commit SHA as Docker build arguments. From a clean checkout:
 
-This document defines release metadata and naming only; it does not publish an
-image, create a release, or configure deployment automation.
+```powershell
+$tag = "v1.2.0"
+git checkout --detach $tag
+$version = git describe --exact-match --tags HEAD
+$revision = git rev-parse HEAD
+docker build `
+  --build-arg "NOVIQ_VERSION=$version" `
+  --build-arg "GIT_REVISION=$revision" `
+  --tag "noviq:$version" `
+  --tag "noviq:sha-$revision" `
+  .
+```
+
+The Dockerfile defaults these arguments to `0.0.0-local` and `unknown`, so
+ordinary local Docker and Compose builds continue to work without release
+arguments. Inspect the built image's `org.opencontainers.image.version` and
+`org.opencontainers.image.revision` labels before recording it:
+
+```powershell
+docker image inspect "noviq:$version" --format '{{json .Config.Labels}}'
+```
+
+Use unique version and full-SHA tags; never move or reuse them. Docker tags
+are names, not inherently immutable references. The immutable release
+reference is `<registry>/<image>@sha256:<image digest>`, and `latest` must
+not be used as a release or deployment reference.
+
+After an image is available from a registry, verify its manifest digest with
+`docker buildx imagetools inspect <registry>/<image>:<tag>` and compare the
+reported digest to the release notes. Use that exact digest reference anywhere
+the release image is consumed. For a local-only image,
+`docker image inspect --format '{{.Id}}'` reports its image/config ID; this is
+not a registry manifest digest and must not be recorded as one.
+
+This document defines release metadata and local build commands only; it does
+not publish an image, use a registry, create a release, or configure
+deployment automation.

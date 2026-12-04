@@ -1,5 +1,11 @@
 FROM python:3.12-slim
 
+ARG NOVIQ_VERSION=0.0.0-local
+ARG GIT_REVISION=unknown
+
+LABEL org.opencontainers.image.version="${NOVIQ_VERSION}" \
+      org.opencontainers.image.revision="${GIT_REVISION}"
+
 ENV PYTHONDONTWRITEBYTECODE=1 \
     PYTHONUNBUFFERED=1 \
     PIP_DISABLE_PIP_VERSION_CHECK=1 \
