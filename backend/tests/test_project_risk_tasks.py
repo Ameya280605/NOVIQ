@@ -644,6 +644,24 @@ class ProjectRiskTaskTests(unittest.TestCase):
             )
         self.assertIsNone(job_id)
 
+    def test_enqueue_succeeds_when_result_backend_is_unavailable(self) -> None:
+        def apply_async_without_result(*, args, ignore_result=False):
+            if not ignore_result:
+                raise RuntimeError("Redis result backend unavailable")
+            return type("Result", (), {"id": "job-id"})()
+
+        with patch.object(
+            project_risk_tasks.recalculate_project_risk,
+            "apply_async",
+            side_effect=apply_async_without_result,
+        ) as apply_async:
+            job_id = enqueue_project_risk_recalculation(
+                self.tenant_id, self.project_id
+            )
+
+        self.assertEqual(job_id, "job-id")
+        self.assertTrue(apply_async.call_args.kwargs["ignore_result"])
+
 
 if __name__ == "__main__":
     unittest.main()

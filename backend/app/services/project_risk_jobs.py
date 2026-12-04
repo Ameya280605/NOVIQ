@@ -39,7 +39,8 @@ def enqueue_project_risk_recalculation(
         from backend.app.tasks.project_risk import recalculate_project_risk
 
         result = recalculate_project_risk.apply_async(
-            args=(tenant_id, project_id, version, version_registered)
+            args=(tenant_id, project_id, version, version_registered),
+            ignore_result=True,
         )
     except (OperationalError, RedisError, OSError, TimeoutError) as exc:
         logger.warning(
