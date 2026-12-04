@@ -4,7 +4,7 @@ from unittest.mock import patch
 
 from celery.schedules import crontab
 from sqlalchemy import create_engine, event, select
-from sqlalchemy.orm import Session, sessionmaker
+from sqlalchemy.orm import sessionmaker
 from sqlalchemy.pool import StaticPool
 
 from backend.app.celery_app import celery_app

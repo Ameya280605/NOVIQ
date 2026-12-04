@@ -322,12 +322,45 @@ attempts, five-minute stale-claim recovery, and a 50-event polling batch.
 Document cleanup has separate settings for pending-upload TTL and recovery
 grace, documented above.
 
-Keep credentials in environment configuration; do not commit `.env`. Install
-Python dependencies from the repository root:
+Keep credentials in environment configuration; do not commit `.env`.
+
+## Python 3.12 development setup
+
+Create a Python 3.12 virtual environment and install the hash-locked
+development dependencies from the repository root:
 
 ```powershell
-python -m pip install -r requirements.txt
+py -3.12 -m venv .venv
+.\.venv\Scripts\python.exe -m pip install --require-hashes -r requirements-dev.lock
 ```
+
+For a runtime-only install, use the runtime lock:
+
+```powershell
+.\.venv\Scripts\python.exe -m pip install --require-hashes -r requirements.lock
+```
+
+`requirements.txt` remains the runtime version-range input. When changing
+dependencies, install the pinned lock tool and regenerate both universal
+Python 3.12 locks:
+
+```powershell
+.\.venv\Scripts\python.exe -m pip install uv==0.13.12
+.\.venv\Scripts\uv.exe pip compile requirements.txt --universal --python-version 3.12 --generate-hashes --no-annotate --no-header --output-file requirements.lock
+.\.venv\Scripts\uv.exe pip compile requirements-dev.in --universal --python-version 3.12 --generate-hashes --no-annotate --no-header --output-file requirements-dev.lock
+```
+
+Run tests, lint, and the initial schema type-check scope with:
+
+```powershell
+.\.venv\Scripts\python.exe -m pytest backend/tests -q
+.\.venv\Scripts\python.exe -m ruff check backend alembic
+.\.venv\Scripts\python.exe -m mypy
+```
+
+Mypy currently checks `backend/app/schemas`; broader backend type checking has
+existing diagnostics and should be expanded as those are resolved. Ruff
+intentionally exempts Alembic's delayed import after its path setup.
 
 Start Redis locally with Docker:
 

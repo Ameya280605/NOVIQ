@@ -13,7 +13,7 @@ from sqlalchemy.pool import StaticPool
 
 from backend.app.database import get_db
 from backend.app.main import app
-from backend.app.models import Base, Plan, Project, Subscription, Tenant, User
+from backend.app.models import Base, Plan, Subscription, Tenant, User
 from backend.app.utils.jwt import create_access_token
 
 

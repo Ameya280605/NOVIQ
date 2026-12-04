@@ -1,5 +1,3 @@
-from sqlalchemy import select
-
 from app.database import SessionLocal
 from app.models import Tenant, User
 

@@ -1,5 +1,4 @@
 import os
-import logging
 import json
 import time
 import unittest
@@ -24,7 +23,6 @@ from backend.app.services.project_risk_jobs import (
     enqueue_project_risk_recalculation,
 )
 from backend.app.services.project_risk_cache import (
-    PROJECT_RISK_CACHE_TTL_SECONDS,
     project_risk_job_completion_key,
     project_risk_cache_key,
     project_risk_version_key,

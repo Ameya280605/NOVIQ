@@ -9,8 +9,8 @@ ENV PYTHONDONTWRITEBYTECODE=1 \
 
 WORKDIR /app
 
-COPY requirements.txt ./
-RUN python -m pip install --no-cache-dir --requirement requirements.txt
+COPY requirements.lock ./
+RUN python -m pip install --no-cache-dir --require-hashes --requirement requirements.lock
 
 COPY alembic.ini ./
 COPY alembic ./alembic
