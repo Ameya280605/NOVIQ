@@ -407,9 +407,13 @@ Validate the full backend and migration state from the repository root:
 python -m pytest backend/tests -q
 python -m compileall -q backend alembic
 alembic heads
-alembic upgrade head --sql
 git diff --check
 ```
+
+`alembic upgrade head --sql` is not a valid full-chain check currently: the
+latest migration queries existing tenant IDs while seeding subscriptions.
+Verify migrations online against a disposable PostgreSQL database instead;
+see the [Module 18 migration and rollback guide](./module-18-migration-rollback.md).
 
 ## Project risk caching
 
