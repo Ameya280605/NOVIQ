@@ -300,6 +300,19 @@ celery -A backend.app.celery_app:celery_app worker --loglevel=INFO --pool=solo
 Cleanup logs contain tenant/document/task identifiers and error classes only;
 they never include storage keys, presigned URLs, file data, or AWS credentials.
 
+### Document chunk storage foundation
+
+The current schema includes a tenant-scoped `document_chunks` table for future
+retrieval work. Each row stores its document and tenant IDs, chunk index and
+text, an optional page number, and a 384-dimensional pgvector embedding. A
+composite foreign key ties the tenant ID to the owning document; deleting a
+document row cascades to its chunks. The schema includes a cosine HNSW index.
+
+The migration enables the PostgreSQL `vector` extension. Local Compose and CI
+therefore use a pgvector-enabled PostgreSQL 16 image. This is storage
+infrastructure only: document ingestion, embedding generation, retrieval, and
+Gemini calls are not implemented.
+
 ## Redis and Celery foundation
 
 The application uses Redis for the Celery broker and result backend. Redis

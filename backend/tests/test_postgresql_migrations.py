@@ -103,7 +103,15 @@ def test_empty_postgresql_database_upgrades_to_current_head() -> None:
                     text("SELECT version_num FROM alembic_version")
                 ).scalars()
             )
+            pgvector_enabled = connection.scalar(
+                text(
+                    "SELECT EXISTS ("
+                    "SELECT 1 FROM pg_extension WHERE extname = 'vector'"
+                    ")"
+                )
+            )
         assert applied_heads == set(heads)
+        assert pgvector_enabled is True
 
         for table in Base.metadata.sorted_tables:
             actual_columns = {

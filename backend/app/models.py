@@ -1,6 +1,7 @@
 from datetime import date, datetime, timezone
 from typing import Any
 
+from pgvector.sqlalchemy import Vector
 from sqlalchemy import (
     CheckConstraint,
     Date,
@@ -11,6 +12,7 @@ from sqlalchemy import (
     Index,
     JSON,
     String,
+    Text,
     UniqueConstraint,
 )
 from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column, relationship
@@ -403,6 +405,7 @@ class Document(Base):
         ),
         CheckConstraint("size_bytes >= 0", name="ck_documents_size_bytes"),
         UniqueConstraint("storage_key", name="uq_documents_storage_key"),
+        Index("uq_documents_tenant_id_id", "tenant_id", "id", unique=True),
         Index("ix_documents_tenant_project", "tenant_id", "project_id"),
         Index("ix_documents_tenant_status", "tenant_id", "status"),
     )
@@ -462,6 +465,60 @@ class Document(Base):
     uploader: Mapped["User"] = relationship(
         back_populates="uploaded_documents", foreign_keys=[uploaded_by]
     )
+
+    chunks: Mapped[list["DocumentChunk"]] = relationship(
+        back_populates="document",
+        cascade="all, delete-orphan",
+        passive_deletes=True,
+    )
+
+
+class DocumentChunk(Base):
+    __tablename__ = "document_chunks"
+    __table_args__ = (
+        ForeignKeyConstraint(
+            ["tenant_id", "document_id"],
+            ["documents.tenant_id", "documents.id"],
+            name="fk_document_chunks_tenant_document",
+            ondelete="CASCADE",
+        ),
+        CheckConstraint(
+            "chunk_index >= 0",
+            name="ck_document_chunks_chunk_index",
+        ),
+        CheckConstraint(
+            "page_number IS NULL OR page_number >= 1",
+            name="ck_document_chunks_page_number",
+        ),
+        UniqueConstraint(
+            "tenant_id",
+            "document_id",
+            "chunk_index",
+            name="uq_document_chunks_tenant_document_chunk_index",
+        ),
+        Index(
+            "ix_document_chunks_embedding_hnsw",
+            "embedding",
+            postgresql_using="hnsw",
+            postgresql_ops={"embedding": "vector_cosine_ops"},
+        ),
+    )
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+
+    tenant_id: Mapped[int] = mapped_column(nullable=False)
+
+    document_id: Mapped[int] = mapped_column(nullable=False)
+
+    chunk_index: Mapped[int] = mapped_column(nullable=False)
+
+    chunk_text: Mapped[str] = mapped_column(Text, nullable=False)
+
+    page_number: Mapped[int | None] = mapped_column(nullable=True)
+
+    embedding: Mapped[list[float]] = mapped_column(Vector(384), nullable=False)
+
+    document: Mapped["Document"] = relationship(back_populates="chunks")
 
 
 class Task(Base):
