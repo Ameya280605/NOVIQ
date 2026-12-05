@@ -1,12 +1,17 @@
 # Module 17: Final Deployment Readiness
 
-**Review date:** 2026-12-03  
-**Review type:** Read-only documentation and repository implementation review.
+**Review date:** 2026-12-05
 
-**Targeted update:** 2026-12-04 — reconciled CI, dependency-lock, release-documentation, and Docker-image metadata claims. AWS deployment and account-state findings remain unchanged.
+**Review type:** Repository and CI readiness review; no live provider or deployment audit.
+
+**Targeted update:** 2026-12-05 — made relationship test discovery database-isolated, ran standard and backend test discovery, and recorded existing hosted CI and release-tag limitations. AWS deployment and account-state findings remain unchanged.
 
 ## Final verdict
 
+- **Student-project status: Complete for coursework/demo scope, not production-ready.**
+  Standard and backend test discovery pass, and the existing hosted build/CI
+  run passed. The local Compose runtime and release-tag validation remain
+  unverified.
 - **Hosted deployment under strict ₹0/no-card/no-billing rules: Blocked.** No
   verified provider combination covers the API, PostgreSQL, Redis, Celery
   worker, Beat scheduler, and compatible document storage under those
@@ -196,8 +201,31 @@ account-specific eligibility and live provider behavior remain unverified.
 
 ## Review limitations
 
-This is a repository and documentation review, not a penetration test, formal
-threat model, live AWS account audit, provider acceptance test, or runtime
-deployment test. No test suite, Docker stack, migration, backup/restore, or
-provider integration was run for this documentation-only task. No
-application code or infrastructure was changed.
+This is a repository and CI review, not a penetration test, formal threat
+model, live AWS account audit, provider acceptance test, or runtime deployment
+test. The
+[GitHub Actions run](https://github.com/Ameya280605/NOVIQ/actions/runs/47505055781)
+completed successfully on commit `65cc2f03e7e12115bd3371eac0f65522c6937cf6`;
+both jobs passed, including hash-locked dependency installation, PostgreSQL
+migration integration, backend tests, Ruff, mypy, Docker build, and OCI
+version/revision label checks. The release-tag step was skipped on that branch
+push. The hosted run predates the current uncommitted changes; no PR-triggered
+or release-tag run has verified this revision.
+
+Locally, both `python -m pytest backend/tests -q` and standard
+`python -m pytest -q` passed with 202 tests, 1 skipped (the PostgreSQL
+migration test, because its dedicated database URL was not configured), and
+13 subtests. The moved [test_relationship.py](../backend/tests/test_relationship.py)
+uses in-memory SQLite; it also passed with an intentionally unreachable
+`DATABASE_URL`, confirming it does not use the application database.
+Previously, `backend/test_relationship.py` inserted fixed-email users through
+`SessionLocal` at import time; that script has been removed from the root test
+path. Ruff, mypy, YAML/embedded workflow Python parsing, hash-locked runtime
+and development installs, and `git diff --check` passed locally.
+
+The local Docker CLI could not connect to its daemon, so the current worktree
+was not built locally; the hosted build/label verification above is for the
+unchanged Dockerfile and workflow at the preceding commit. No local Compose
+stack, backup/restore, provider integration, or production deployment was
+performed. Only a test file and documentation changed; no infrastructure was
+changed.

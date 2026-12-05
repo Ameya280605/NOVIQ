@@ -17,12 +17,20 @@ git show --no-patch --decorate=full v1.2.0
 ```
 
 Do not move or reuse a release tag. Correct a published release with a new
-version. No release tag is created by this documentation change.
+version. This change does not create a release tag or image.
 
 Backend CI validates `v`-prefixed SemVer tags as annotated tags and checks that
 the tag target, checked-out `HEAD`, and GitHub source SHA agree. It builds the
 image without pushing it and verifies that the OCI version and revision labels
 match the tag and source SHA.
+
+The latest recorded hosted run passed on commit
+`65cc2f03e7e12115bd3371eac0f65522c6937cf6`
+([run 8](https://github.com/Ameya280605/NOVIQ/actions/runs/47505055781)).
+It was a branch push, so the tag-validation step was skipped. No release tag
+is present in the repository; tag-specific validation must pass before treating
+a release as validated. This hosted run predates the current uncommitted
+changes.
 
 ## Changelog and release notes
 
