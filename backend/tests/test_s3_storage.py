@@ -1,5 +1,6 @@
 import os
 import unittest
+from io import BytesIO
 from urllib.parse import parse_qs, urlparse
 from unittest.mock import ANY, Mock, patch
 
@@ -135,6 +136,58 @@ class S3StorageTests(unittest.TestCase):
             self.storage.verify_uploaded_object(
                 "documents/" + "1" * 32, "application/pdf", 100
             )
+
+    def test_object_content_is_bounded_and_matches_document_metadata(self) -> None:
+        class ShortReadBody(BytesIO):
+            def read(self, size: int = -1) -> bytes:
+                return super().read(min(size, 2))
+
+        body = ShortReadBody(b"safe text")
+        self.client.get_object.return_value = {
+            "Body": body,
+            "ContentLength": 9,
+            "ContentType": "text/plain",
+        }
+
+        content = self.storage.get_object_content(
+            "documents/" + "1" * 32,
+            expected_content_type="text/plain",
+            expected_size_bytes=9,
+            max_size_bytes=20,
+        )
+
+        self.assertEqual(content, b"safe text")
+        self.assertTrue(body.closed)
+        self.client.get_object.assert_called_once_with(
+            Bucket=self.settings.bucket,
+            Key="documents/" + "1" * 32,
+        )
+
+    def test_object_content_rejects_mismatched_metadata_and_limits(self) -> None:
+        body = BytesIO(b"too large")
+        self.client.get_object.return_value = {
+            "Body": body,
+            "ContentLength": 9,
+            "ContentType": "text/plain",
+        }
+
+        with self.assertRaises(ObjectMetadataMismatchError):
+            self.storage.get_object_content(
+                "documents/" + "1" * 32,
+                expected_content_type="application/pdf",
+                expected_size_bytes=9,
+                max_size_bytes=20,
+            )
+        self.assertTrue(body.closed)
+
+        with self.assertRaises(ValueError):
+            self.storage.get_object_content(
+                "documents/" + "1" * 32,
+                expected_content_type="text/plain",
+                expected_size_bytes=21,
+                max_size_bytes=20,
+            )
+        self.client.get_object.assert_called_once()
 
     def test_delete_uses_configured_bucket_and_validated_key(self) -> None:
         key = "documents/" + "c" * 32

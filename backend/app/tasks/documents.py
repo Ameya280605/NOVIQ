@@ -1,18 +1,29 @@
 import logging
 import os
 from datetime import datetime, timedelta, timezone
+from typing import NoReturn
 
 from celery.exceptions import Retry
-from sqlalchemy import select, update
+from sqlalchemy import delete, select, update
 from sqlalchemy.exc import OperationalError
 
 from backend.app.celery_app import celery_app
 from backend.app.database import SessionLocal
 from backend.app.events import DocumentDeleted
-from backend.app.models import Document
+from backend.app.models import Document, DocumentChunk
 from backend.app.outbox import store_event
 from backend.app.services.document_jobs import enqueue_document_cleanup
-from backend.app.services.s3_storage import StorageServiceError, s3_storage
+from backend.app.services.document_indexing import (
+    chunk_document_pages,
+    embed_texts,
+    extract_document_pages,
+)
+from backend.app.services.s3_storage import (
+    ObjectNotFoundError,
+    StorageServiceError,
+    s3_storage,
+)
+from backend.app.schemas.documents import MAX_DOCUMENT_SIZE_BYTES
 from backend.app.utils.audit import create_audit_log
 
 logger = logging.getLogger(__name__)
@@ -50,6 +61,232 @@ def _as_utc(value: datetime) -> datetime:
     if value.tzinfo is None:
         return value.replace(tzinfo=timezone.utc)
     return value.astimezone(timezone.utc)
+
+
+def _retry_index_failure(
+    task,
+    exc: Exception,
+    context: dict[str, int | str],
+    event_name: str,
+) -> NoReturn:
+    retries = task.request.retries
+    if retries < MAX_RETRIES:
+        delay = _retry_delay(retries)
+        logger.warning(
+            event_name,
+            extra={
+                **context,
+                "event_name": event_name,
+                "retry_count": retries,
+                "retry_delay_seconds": delay,
+                "error_type": type(exc).__name__,
+            },
+        )
+        raise task.retry(exc=exc, countdown=delay)
+
+    logger.error(
+        event_name,
+        extra={
+            **context,
+            "event_name": event_name,
+            "retry_count": retries,
+            "error_type": type(exc).__name__,
+        },
+    )
+    raise exc
+
+
+@celery_app.task(
+    bind=True,
+    name="backend.app.tasks.documents.index_document",
+    max_retries=MAX_RETRIES,
+    soft_time_limit=270,
+    time_limit=300,
+    acks_late=True,
+    reject_on_worker_lost=True,
+)
+def index_document(
+    self,
+    tenant_id: int,
+    document_id: int,
+) -> dict[str, int | str]:
+    if (
+        type(tenant_id) is not int
+        or tenant_id < 1
+        or type(document_id) is not int
+        or document_id < 1
+    ):
+        raise ValueError("Invalid document indexing job arguments")
+
+    context = _task_context(tenant_id, document_id, self.request.id)
+    try:
+        with SessionLocal() as db:
+            with db.begin():
+                document = db.scalar(
+                    select(Document)
+                    .where(
+                        Document.id == document_id,
+                        Document.tenant_id == tenant_id,
+                    )
+                    .with_for_update()
+                )
+                if document is None:
+                    return {"status": "not_found", **context}
+                if document.status != "available" or document.deleted_at is not None:
+                    db.execute(
+                        delete(DocumentChunk).where(
+                            DocumentChunk.tenant_id == tenant_id,
+                            DocumentChunk.document_id == document_id,
+                        )
+                    )
+                    return {"status": "not_available", **context}
+
+                storage_key = document.storage_key
+                content_type = document.content_type
+                size_bytes = document.size_bytes
+
+        supported_type = content_type in {"application/pdf", "text/plain"}
+        if supported_type:
+            if (
+                type(size_bytes) is not int
+                or size_bytes < 1
+                or size_bytes > MAX_DOCUMENT_SIZE_BYTES
+            ):
+                raise ValueError("Document size is outside the indexing limit")
+            try:
+                content = s3_storage.get_object_content(
+                    storage_key,
+                    expected_content_type=content_type,
+                    expected_size_bytes=size_bytes,
+                    max_size_bytes=MAX_DOCUMENT_SIZE_BYTES,
+                )
+            except ObjectNotFoundError:
+                with SessionLocal() as db:
+                    with db.begin():
+                        document = db.scalar(
+                            select(Document)
+                            .where(
+                                Document.id == document_id,
+                                Document.tenant_id == tenant_id,
+                            )
+                            .with_for_update()
+                        )
+                        if document is None:
+                            return {"status": "not_found", **context}
+                        if (
+                            document.status != "available"
+                            or document.deleted_at is not None
+                        ):
+                            db.execute(
+                                delete(DocumentChunk).where(
+                                    DocumentChunk.tenant_id == tenant_id,
+                                    DocumentChunk.document_id == document_id,
+                                )
+                            )
+                            return {"status": "not_available", **context}
+                raise
+
+            chunks = chunk_document_pages(
+                extract_document_pages(content, content_type)
+            )
+            try:
+                embeddings = embed_texts([chunk.text for chunk in chunks])
+            except (ConnectionError, OSError, TimeoutError) as exc:
+                _retry_index_failure(
+                    self,
+                    exc,
+                    context,
+                    "document_index_embedding_retry",
+                )
+            if len(embeddings) != len(chunks):
+                raise ValueError("Embedding count does not match chunk count")
+            result_status = "indexed" if chunks else "empty"
+        else:
+            chunks = []
+            embeddings = []
+            result_status = "unsupported"
+
+        with SessionLocal() as db:
+            with db.begin():
+                document = db.scalar(
+                    select(Document)
+                    .where(
+                        Document.id == document_id,
+                        Document.tenant_id == tenant_id,
+                    )
+                    .with_for_update()
+                )
+                if document is None:
+                    return {"status": "not_found", **context}
+                if document.status != "available" or document.deleted_at is not None:
+                    db.execute(
+                        delete(DocumentChunk).where(
+                            DocumentChunk.tenant_id == tenant_id,
+                            DocumentChunk.document_id == document_id,
+                        )
+                    )
+                    return {"status": "not_available", **context}
+
+                db.execute(
+                    delete(DocumentChunk).where(
+                        DocumentChunk.tenant_id == tenant_id,
+                        DocumentChunk.document_id == document_id,
+                    )
+                )
+                db.add_all(
+                    DocumentChunk(
+                        tenant_id=tenant_id,
+                        document_id=document_id,
+                        chunk_index=chunk.chunk_index,
+                        chunk_text=chunk.text,
+                        page_number=chunk.page_number,
+                        embedding=embedding,
+                    )
+                    for chunk, embedding in zip(chunks, embeddings, strict=True)
+                )
+
+        logger.info(
+            "document_indexing_succeeded",
+            extra={
+                **context,
+                "event_name": "document_indexing_succeeded",
+                "chunk_count": len(chunks),
+                "result_status": result_status,
+            },
+        )
+        return {"status": result_status, "chunk_count": len(chunks), **context}
+    except Retry:
+        raise
+    except StorageServiceError as exc:
+        if exc.retryable:
+            _retry_index_failure(
+                self, exc, context, "document_index_storage_retry"
+            )
+        logger.error(
+            "document_indexing_failed",
+            extra={
+                **context,
+                "event_name": "document_indexing_failed",
+                "retry_count": self.request.retries,
+                "error_type": type(exc).__name__,
+            },
+        )
+        raise
+    except OperationalError as exc:
+        _retry_index_failure(
+            self, exc, context, "document_index_database_retry"
+        )
+    except Exception as exc:
+        logger.error(
+            "document_indexing_failed",
+            extra={
+                **context,
+                "event_name": "document_indexing_failed",
+                "retry_count": self.request.retries,
+                "error_type": type(exc).__name__,
+            },
+        )
+        raise
 
 
 @celery_app.task(
@@ -174,6 +411,12 @@ def cleanup_document_object(
                 .values(status="deleted")
             )
             if result.rowcount == 1:
+                db.execute(
+                    delete(DocumentChunk).where(
+                        DocumentChunk.tenant_id == tenant_id,
+                        DocumentChunk.document_id == document_id,
+                    )
+                )
                 actor_id = requested_by or uploaded_by
                 create_audit_log(
                     db=db,

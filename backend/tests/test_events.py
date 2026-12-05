@@ -1,4 +1,5 @@
 import unittest
+from unittest.mock import patch
 
 from backend.app.events import (
     DocumentDeleted,
@@ -125,6 +126,17 @@ class DomainEventTests(unittest.TestCase):
             ),
             1,
         )
+
+    def test_document_upload_enqueues_tenant_scoped_indexing(self) -> None:
+        register_production_handlers(self.publisher)
+        event = DocumentUploaded(tenant_id=7, document_id=41, project_id=31, uploaded_by=23)
+
+        with patch(
+            "backend.app.event_handlers.enqueue_document_index"
+        ) as enqueue:
+            self.publisher.publish(event)
+
+        enqueue.assert_called_once_with(7, 41)
 
 
 if __name__ == "__main__":

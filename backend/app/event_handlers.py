@@ -13,6 +13,7 @@ from backend.app.events import (
     TaskStatusChanged,
 )
 from backend.app.models import Notification, User
+from backend.app.services.document_jobs import enqueue_document_index
 
 logger = logging.getLogger(__name__)
 
@@ -26,6 +27,10 @@ def _record_event(event: object) -> None:
             "tenant_id": getattr(event, "tenant_id"),
         },
     )
+
+
+def _enqueue_document_index(event: DocumentUploaded) -> None:
+    enqueue_document_index(event.tenant_id, event.document_id)
 
 
 def _create_task_assigned_notification(
@@ -91,7 +96,7 @@ def register_production_handlers(publisher: EventPublisher) -> None:
         (TaskAssigned, _create_task_assigned_notification, True),
         (TaskStatusChanged, _record_event),
         (ProjectStatusChanged, _record_event),
-        (DocumentUploaded, _record_event),
+        (DocumentUploaded, _enqueue_document_index),
         (DocumentDeleted, _record_event),
     )
     for registration in handlers:

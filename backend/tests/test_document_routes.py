@@ -21,6 +21,7 @@ with patch.dict(os.environ, _IMPORT_ENV):
         AuditLog,
         Base,
         Document,
+        DocumentChunk,
         Plan,
         Project,
         Subscription,
@@ -521,6 +522,17 @@ class DocumentRoutesTests(unittest.TestCase):
     def test_soft_delete_is_authorized_audited_and_idempotent(self) -> None:
         created = self._create_document(status_value="available")
         document_id = created["document"]["id"]
+        with self.session_factory() as db:
+            db.add(
+                DocumentChunk(
+                    tenant_id=self.tenant_id,
+                    document_id=document_id,
+                    chunk_index=0,
+                    chunk_text="indexed content",
+                    embedding=[0.0] * 384,
+                )
+            )
+            db.commit()
         with patch(
             "backend.app.routes.documents_routes.enqueue_document_cleanup",
             return_value=True,
@@ -545,6 +557,15 @@ class DocumentRoutesTests(unittest.TestCase):
             self.assertEqual(document.status, "deletion_pending")
             self.assertIsNotNone(document.deleted_at)
             self.assertEqual(document.deletion_requested_by, self.owner_id)
+            self.assertEqual(
+                db.query(DocumentChunk)
+                .filter(
+                    DocumentChunk.tenant_id == self.tenant_id,
+                    DocumentChunk.document_id == document_id,
+                )
+                .count(),
+                0,
+            )
             self.assertEqual(
                 db.query(AuditLog)
                 .filter(

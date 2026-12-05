@@ -14,7 +14,15 @@ with patch.dict(os.environ, _IMPORT_ENV):
     from sqlalchemy.pool import StaticPool
 
     from backend.app.celery_app import celery_app
-    from backend.app.models import AuditLog, Base, Document, Project, Tenant, User
+    from backend.app.models import (
+        AuditLog,
+        Base,
+        Document,
+        DocumentChunk,
+        Project,
+        Tenant,
+        User,
+    )
     from backend.app.services.s3_storage import StorageServiceError
     from backend.app.tasks import documents as document_tasks
 
@@ -136,6 +144,17 @@ class DocumentCleanupTaskTests(unittest.TestCase):
             return db.get(Document, document_id)
 
     def test_successful_cleanup_marks_deleted_and_audits_once(self) -> None:
+        with self.session_factory() as db:
+            db.add(
+                DocumentChunk(
+                    tenant_id=self.tenant_id,
+                    document_id=self.document_id,
+                    chunk_index=0,
+                    chunk_text="indexed content",
+                    embedding=[0.0] * 384,
+                )
+            )
+            db.commit()
         with patch.object(
             document_tasks.s3_storage, "delete_object"
         ) as delete_object:
@@ -153,6 +172,15 @@ class DocumentCleanupTaskTests(unittest.TestCase):
         delete_object.assert_called_once_with("documents/" + "a" * 32)
         self.assertEqual(self._read_document(self.document_id).status, "deleted")
         with self.session_factory() as db:
+            self.assertEqual(
+                db.query(DocumentChunk)
+                .filter(
+                    DocumentChunk.tenant_id == self.tenant_id,
+                    DocumentChunk.document_id == self.document_id,
+                )
+                .count(),
+                0,
+            )
             events = (
                 db.query(AuditLog)
                 .filter(

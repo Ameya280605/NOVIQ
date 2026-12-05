@@ -300,18 +300,34 @@ celery -A backend.app.celery_app:celery_app worker --loglevel=INFO --pool=solo
 Cleanup logs contain tenant/document/task identifiers and error classes only;
 they never include storage keys, presigned URLs, file data, or AWS credentials.
 
-### Document chunk storage foundation
+### Document indexing and chunk storage
 
-The current schema includes a tenant-scoped `document_chunks` table for future
-retrieval work. Each row stores its document and tenant IDs, chunk index and
-text, an optional page number, and a 384-dimensional pgvector embedding. A
-composite foreign key ties the tenant ID to the owning document; deleting a
-document row cascades to its chunks. The schema includes a cosine HNSW index.
+The existing `DocumentUploaded` outbox event queues a tenant/document-scoped
+Celery indexing task. It downloads the private object only after revalidating
+the database metadata, with a size bound, and indexes PDF and UTF-8 plain-text
+documents. Other accepted upload formats remain available for normal download
+but are not indexed. Encrypted PDFs, invalid UTF-8 text, and scanned PDFs
+without extractable text are not OCR-processed.
 
-The migration enables the PostgreSQL `vector` extension. Local Compose and CI
-therefore use a pgvector-enabled PostgreSQL 16 image. This is storage
-infrastructure only: document ingestion, embedding generation, retrieval, and
-Gemini calls are not implemented.
+Extracted text is split per page into 1,000-character chunks with 200
+characters of overlap. PDF chunks retain their one-based page number; text-file
+chunks have no page number. A lazily loaded, process-cached
+`all-MiniLM-L6-v2` Sentence Transformers model runs locally on CPU and
+generates normalized 384-dimensional embeddings. The model weights must be
+available to the worker on first use; no embedding API or paid service is
+called.
+
+Index retries replace a document's complete chunk set in one
+tenant-scoped transaction, so retrying does not duplicate chunks. The task
+locks and rechecks document ownership and availability before storing results.
+Soft deletion removes chunks in the same transaction that marks the document
+for deletion, and indexing rechecks the deletion state before committing.
+Chunks also have a composite tenant/document foreign key and cascade on
+physical document deletion.
+
+The pgvector migration enables the PostgreSQL `vector` extension. Local
+Compose and CI use a pgvector-enabled PostgreSQL 16 image. Retrieval, Gemini
+integration, and assistant changes are not part of this indexing phase.
 
 ## Redis and Celery foundation
 

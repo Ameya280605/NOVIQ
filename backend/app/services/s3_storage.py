@@ -2,7 +2,7 @@ import logging
 import os
 import re
 from dataclasses import dataclass
-from typing import Any
+from typing import Any, NoReturn
 from uuid import uuid4
 
 import boto3
@@ -216,6 +216,70 @@ class S3Storage:
             kms_key_id=response.get("SSEKMSKeyId"),
         )
 
+    def get_object_content(
+        self,
+        object_key: str,
+        *,
+        expected_content_type: str,
+        expected_size_bytes: int,
+        max_size_bytes: int,
+    ) -> bytes:
+        self._validate_key(object_key)
+        if (
+            type(expected_size_bytes) is not int
+            or expected_size_bytes < 0
+            or type(max_size_bytes) is not int
+            or max_size_bytes < 1
+            or expected_size_bytes > max_size_bytes
+        ):
+            raise ValueError("Invalid object size limit")
+
+        try:
+            response = self._get_client().get_object(
+                Bucket=self._settings.bucket,
+                Key=object_key,
+            )
+            body = response["Body"]
+            try:
+                if (
+                    response.get("ContentLength") != expected_size_bytes
+                    or response.get("ContentType") != expected_content_type
+                ):
+                    raise ObjectMetadataMismatchError(
+                        "Stored object does not match document metadata"
+                    )
+                content = bytearray()
+                while len(content) <= expected_size_bytes:
+                    read_size = min(
+                        64 * 1024,
+                        expected_size_bytes + 1 - len(content),
+                    )
+                    chunk = body.read(read_size)
+                    if not chunk:
+                        break
+                    content.extend(chunk)
+                if len(content) != expected_size_bytes:
+                    raise ObjectMetadataMismatchError(
+                        "Stored object size does not match document metadata"
+                    )
+                return bytes(content)
+            finally:
+                body.close()
+        except ClientError as exc:
+            error = exc.response.get("Error", {})
+            if error.get("Code") in {"404", "NoSuchKey", "NotFound"}:
+                logger.info(
+                    "s3_storage_object_not_found",
+                    extra={
+                        "event_name": "s3_storage_object_not_found",
+                        "operation": "get_object",
+                    },
+                )
+                raise ObjectNotFoundError("Object was not found") from exc
+            self._raise_storage_error("get_object", exc)
+        except BotoCoreError as exc:
+            self._raise_storage_error("get_object", exc)
+
     def verify_uploaded_object(
         self,
         object_key: str,
@@ -242,7 +306,7 @@ class S3Storage:
             self._raise_storage_error("delete_object", exc)
 
     @staticmethod
-    def _raise_storage_error(operation: str, exc: Exception) -> None:
+    def _raise_storage_error(operation: str, exc: Exception) -> NoReturn:
         retryable = isinstance(
             exc,
             (

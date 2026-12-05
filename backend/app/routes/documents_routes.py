@@ -5,13 +5,13 @@ from datetime import datetime, timezone
 from typing import NoReturn
 
 from fastapi import APIRouter, Depends, HTTPException, Query, status
-from sqlalchemy import update
+from sqlalchemy import delete, update
 from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.orm import Session
 
 from backend.app.database import get_db
 from backend.app.events import DocumentUploaded
-from backend.app.models import Document, Project
+from backend.app.models import Document, DocumentChunk, Project
 from backend.app.outbox import store_event
 from backend.app.schemas.documents import (
     DocumentDownloadResponse,
@@ -460,6 +460,12 @@ def delete_document(
                 "status": "deleted" if completed else "deletion_pending",
                 "cleanup_queued": False,
             }
+        db.execute(
+            delete(DocumentChunk).where(
+                DocumentChunk.tenant_id == tenant_id,
+                DocumentChunk.document_id == document_id,
+            )
+        )
         db.expire(document)
         db.refresh(document)
         _record_document_audit(
