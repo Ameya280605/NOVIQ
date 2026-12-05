@@ -29,6 +29,7 @@ from backend.app.services.assistant_tools import (
     overdue_tasks,
     search_documents,
 )
+from backend.app.services.gemini import GroundedAnswer
 from backend.app.utils.jwt import create_access_token
 
 
@@ -356,6 +357,79 @@ class TenantAssistantTests(unittest.TestCase):
             self.owner_id,
             "What should the project prioritize?",
         ))
+
+    def test_gemini_responses_use_grounded_references_without_chunk_context(self):
+        source = {
+            "document_id": 19,
+            "document_name": "project-guide.txt",
+            "project_id": self.project_id,
+            "chunk_index": 0,
+            "page_number": None,
+            "similarity": 0.91,
+            "excerpt": "The project should prioritize its critical path.",
+            "context": "The project should prioritize its critical path.",
+        }
+        with (
+            patch.dict(
+                os.environ,
+                {"NOVIQ_AI_PROVIDER": "gemini", "GEMINI_API_KEY": "test-key"},
+            ),
+            patch(
+                "backend.app.services.assistant_tools.search_documents",
+                return_value=[source],
+            ),
+            patch(
+                "backend.app.services.assistant.generate_grounded_answer",
+                return_value=GroundedAnswer(
+                    answer=(
+                        "The project should prioritize its critical path. "
+                        "(Source: project-guide.txt, document 19)."
+                    ),
+                    source_indexes=(0,),
+                ),
+            ),
+        ):
+            response = self._query("What should the project prioritize?")
+
+        self.assertEqual(response.status_code, 200, response.text)
+        result = response.json()
+        self.assertEqual(result["provider"], "gemini")
+        self.assertNotIn("context", result["sources"][0])
+        self.assertEqual(result["sources"][0]["document_id"], 19)
+        self.assertIn("Source: project-guide.txt", result["answer"])
+
+    def test_gemini_failure_falls_back_to_local_document_answer(self):
+        source = {
+            "document_id": 20,
+            "document_name": "project-notes.txt",
+            "project_id": self.project_id,
+            "chunk_index": 0,
+            "page_number": None,
+            "similarity": 0.89,
+            "excerpt": "The team should review dependencies.",
+            "context": "The team should review dependencies before the launch.",
+        }
+        with (
+            patch.dict(
+                os.environ,
+                {"NOVIQ_AI_PROVIDER": "gemini", "GEMINI_API_KEY": "test-key"},
+            ),
+            patch(
+                "backend.app.services.assistant_tools.search_documents",
+                return_value=[source],
+            ),
+            patch(
+                "backend.app.services.assistant.generate_grounded_answer",
+                return_value=None,
+            ),
+        ):
+            response = self._query("What should the team review?")
+
+        self.assertEqual(response.status_code, 200, response.text)
+        result = response.json()
+        self.assertEqual(result["provider"], "local_rag")
+        self.assertIn(source["excerpt"], result["answer"])
+        self.assertNotIn("context", result["sources"][0])
 
     def test_explicit_document_question_precedes_project_summary_intent(self):
         source = {

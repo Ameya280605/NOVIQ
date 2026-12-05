@@ -59,6 +59,7 @@ class DocumentRetrievalTests(unittest.TestCase):
                 "page_number": 3,
                 "similarity": 0.88,
                 "excerpt": "Relevant project guidance.",
+                "context": "Relevant project guidance.",
             },
         )
         embed.assert_called_once_with(["How should the project proceed?"])

@@ -326,9 +326,9 @@ Chunks also have a composite tenant/document foreign key and cascade on
 physical document deletion.
 
 The pgvector migration enables the PostgreSQL `vector` extension. Local
-Compose and CI use a pgvector-enabled PostgreSQL 16 image. Retrieval is
-integrated into the tenant-aware assistant below. No Gemini integration or
-generative AI provider is used.
+Compose and CI use a pgvector-enabled PostgreSQL 16 image. Retrieval and an
+optional Gemini provider are integrated into the tenant-aware assistant below;
+generative requests are not made unless explicitly enabled.
 
 ## Redis and Celery foundation
 
@@ -703,10 +703,10 @@ come only from the authenticated user's current database record.
 }
 ```
 
-The assistant runs locally. Deterministic read-only tools answer project
-status, overdue task, team workload, risk explanation, and project summary
-questions. Other questions use local document retrieval when relevant indexed
-content exists. Query text is embedded with the same cached
+The assistant runs locally by default. Deterministic read-only tools answer
+project status, overdue task, team workload, risk explanation, and project
+summary questions. Other questions use local document retrieval when relevant
+indexed content exists. Query text is embedded with the same cached
 `all-MiniLM-L6-v2` Sentence Transformers model used during indexing. PostgreSQL
 pgvector ranks chunks by cosine similarity; the response is extractive and
 returns relevant passages rather than generating a paraphrase.
@@ -733,17 +733,31 @@ response. RAG responses use intent `document_search` and provider
 Questions that do not match a supported operation return an `unknown` intent
 and describe supported topics. Project-specific risk/summary questions without
 a project ID ask for one. Requests to disclose instructions, credentials, or
-secrets are refused without querying the data tools. This is a defense-in-depth
-guard; local-only execution means user text is never inserted into an external
-model prompt.
+secrets are refused without querying the data tools.
 
-No external AI provider is configured. `NOVIQ_AI_PROVIDER` defaults to
-`local`; any non-local value fails closed with HTTP `503`. Questions and
-document content are processed locally and are not sent to an AI API. The
-model weights may be downloaded from the public model hub the first time a
-worker or API process loads the model; no API key or paid service is required.
-Safe usage logs contain only the selected intent, outcome, and local provider
-label; prompts and answers are not logged or persisted.
+Gemini is opt-in. `NOVIQ_AI_PROVIDER` defaults to `local`; set it to `gemini`
+and provide `GEMINI_API_KEY` to send a document-search question and its
+tenant-scoped retrieved chunks to the Gemini Developer API. The default model
+is `gemini-3.1-flash-lite`. Use a project with Gemini API Free Tier access;
+the application does not enable billing or make requests unless Gemini is
+explicitly selected and a key is configured. The application cannot enforce
+Google's free-tier eligibility or prevent charges if billing is enabled for
+the key's project. `GEMINI_TIMEOUT_SECONDS` defaults to 15 and accepts values
+from 1 to 60. If the key is absent, configuration is invalid, the SDK/API
+fails, or the response cannot be validated, the existing local extractive
+answer is used. A valid response with no supporting quote returns an
+abstention instead of an unsupported answer.
+
+Gemini is asked to select only verbatim quotes. Before returning a Gemini
+answer, the server verifies every quote is an exact substring of both the
+retrieved chunk and its bounded public excerpt, then builds source citations
+itself; unvalidated model text is never returned. Only references for cited
+chunks are included in Gemini responses.
+Prompts, retrieved text, and API keys are not logged or persisted. In local
+mode, questions and document content remain on the application side. The
+Sentence Transformers model weights may be downloaded from the public model
+hub the first time a worker or API process loads the model. Safe usage logs
+contain only the selected intent, outcome, and provider label.
 
 Example response:
 

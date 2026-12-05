@@ -140,6 +140,7 @@ def retrieve_relevant_chunks(
                 "page_number": chunk.page_number,
                 "similarity": round(similarity, 4),
                 "excerpt": _excerpt(chunk.chunk_text),
+                "context": chunk.chunk_text,
             }
         )
     return sources

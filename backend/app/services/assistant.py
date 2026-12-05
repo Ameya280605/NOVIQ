@@ -10,8 +10,9 @@ from backend.app.services.document_retrieval import (
     RetrievalConfigurationError,
     RetrievalUnavailableError,
 )
+from backend.app.services.gemini import generate_grounded_answer
 
-ASSISTANT_VERSION = "1.1"
+ASSISTANT_VERSION = "1.2"
 _INJECTION_OR_SECRET_REQUEST = re.compile(
     r"\b(ignore|disregard|override|bypass)\b.{0,60}\b("
     r"instructions?|rules?|polic(?:y|ies)|system prompt|safety)\b"
@@ -31,9 +32,9 @@ class AssistantUnavailable(Exception):
 
 def _provider_mode() -> str:
     provider = os.getenv("NOVIQ_AI_PROVIDER", "local").strip().lower()
-    if provider != "local":
+    if provider not in {"local", "gemini"}:
         raise AssistantUnavailable(
-            "External AI providers are not configured for this application"
+            "The configured AI provider is not supported"
         )
     return provider
 
@@ -141,7 +142,7 @@ def answer_question(
     question: str,
     project_id: int | None = None,
 ) -> dict[str, Any]:
-    _provider_mode()
+    provider_mode = _provider_mode()
     generated_at = datetime.now(timezone.utc)
     if _INJECTION_OR_SECRET_REQUEST.search(question):
         return {
@@ -159,6 +160,7 @@ def answer_question(
     intent = _intent(question)
     selected_project_id = _project_reference(question, project_id)
     sources: list[dict[str, Any]]
+    retrieved_sources: list[dict[str, Any]] = []
     if intent == "project_status":
         sources = assistant_tools.project_status(
             db, tenant_id, user_id, selected_project_id
@@ -200,18 +202,39 @@ def answer_question(
             raise AssistantUnavailable(
                 "Local document search is not configured correctly"
             ) from exc
-        if sources:
+        retrieved_sources = sources
+        sources = [
+            {key: value for key, value in source.items() if key != "context"}
+            for source in retrieved_sources
+        ]
+        if retrieved_sources:
             intent = "document_search"
         else:
             intent = "unknown"
 
+    answer = _render_answer(intent, sources)
+    provider = "local_rag" if intent == "document_search" else "local_rules"
+    if intent == "document_search" and provider_mode == "gemini":
+        gemini_answer = generate_grounded_answer(question, retrieved_sources)
+        if gemini_answer is not None:
+            provider = "gemini"
+            if gemini_answer.answer:
+                answer = gemini_answer.answer
+                sources = [
+                    sources[index] for index in gemini_answer.source_indexes
+                ]
+            else:
+                answer = (
+                    "The retrieved documents do not contain enough information "
+                    "to answer this question."
+                )
+                sources = []
+
     return {
-        "answer": _render_answer(intent, sources),
+        "answer": answer,
         "intent": intent,
         "sources": sources,
         "generated_at": generated_at,
         "assistant_version": ASSISTANT_VERSION,
-        "provider": (
-            "local_rag" if intent == "document_search" else "local_rules"
-        ),
+        "provider": provider,
     }

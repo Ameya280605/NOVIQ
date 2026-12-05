@@ -34,4 +34,4 @@ class AssistantResponse(BaseModel):
     sources: list[dict[str, Any]]
     generated_at: datetime
     assistant_version: str
-    provider: Literal["local_rules", "local_rag"]
+    provider: Literal["local_rules", "local_rag", "gemini"]
