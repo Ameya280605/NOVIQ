@@ -19,6 +19,11 @@ git show --no-patch --decorate=full v1.2.0
 Do not move or reuse a release tag. Correct a published release with a new
 version. No release tag is created by this documentation change.
 
+Backend CI validates `v`-prefixed SemVer tags as annotated tags and checks that
+the tag target, checked-out `HEAD`, and GitHub source SHA agree. It builds the
+image without pushing it and verifies that the OCI version and revision labels
+match the tag and source SHA.
+
 ## Changelog and release notes
 
 Keep unreleased changes under `[Unreleased]` in the root

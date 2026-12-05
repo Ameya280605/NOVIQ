@@ -4,6 +4,8 @@ on:
   push:
     branches:
       - main
+    tags:
+      - "v*"
   pull_request:
     branches:
       - main
@@ -57,3 +59,90 @@ jobs:
 
       - name: Run mypy
         run: python -m mypy
+
+  docker-build:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          persist-credentials: false
+
+      - name: Validate release tag and source SHA
+        if: github.ref_type == 'tag'
+        env:
+          RELEASE_TAG: ${{ github.ref_name }}
+          SOURCE_SHA: ${{ github.sha }}
+        run: |
+          python - <<'PY'
+          import os
+          import re
+          import subprocess
+
+          tag = os.environ["RELEASE_TAG"]
+          source_sha = os.environ["SOURCE_SHA"]
+          identifier = r"[0-9A-Za-z-]+"
+          prerelease_identifier = (
+              r"(?:0|[1-9][0-9]*|[0-9A-Za-z-]*[A-Za-z-][0-9A-Za-z-]*)"
+          )
+          semver = (
+              r"v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)"
+              rf"(?:-{prerelease_identifier}(?:\.{prerelease_identifier})*)?"
+              rf"(?:\+{identifier}(?:\.{identifier})*)?"
+          )
+
+          if re.fullmatch(semver, tag) is None:
+              raise SystemExit(f"Release tag is not valid SemVer: {tag}")
+          if re.fullmatch(r"[0-9a-f]{40}", source_sha) is None:
+              raise SystemExit("GitHub source SHA must be a full 40-character SHA")
+          if subprocess.check_output(
+              ["git", "cat-file", "-t", f"refs/tags/{tag}"], text=True
+          ).strip() != "tag":
+              raise SystemExit(f"Release tag must be annotated: {tag}")
+          head_sha = subprocess.check_output(
+              ["git", "rev-parse", "HEAD"], text=True
+          ).strip()
+          tag_sha = subprocess.check_output(
+              ["git", "rev-parse", f"{tag}^{{}}"], text=True
+          ).strip()
+          if head_sha != source_sha or tag_sha != source_sha:
+              raise SystemExit(
+                  f"Tag {tag}, checked-out HEAD, and GitHub source SHA do not match"
+              )
+          PY
+
+      - name: Build image and validate OCI labels
+        env:
+          SOURCE_SHA: ${{ github.sha }}
+          REF_TYPE: ${{ github.ref_type }}
+          REF_NAME: ${{ github.ref_name }}
+        run: |
+          if [ "$REF_TYPE" = "tag" ]; then
+            version="$REF_NAME"
+          else
+            version="0.0.0-ci"
+          fi
+
+          docker build \
+            --build-arg "NOVIQ_VERSION=$version" \
+            --build-arg "GIT_REVISION=$SOURCE_SHA" \
+            --tag noviq:ci \
+            .
+
+          labels="$(docker image inspect noviq:ci --format '{{json .Config.Labels}}')"
+          OCI_LABELS="$labels" python - "$version" "$SOURCE_SHA" <<'PY'
+          import json
+          import os
+          import sys
+
+          labels = json.loads(os.environ["OCI_LABELS"])
+          expected = {
+              "org.opencontainers.image.version": sys.argv[1],
+              "org.opencontainers.image.revision": sys.argv[2],
+          }
+          for name, value in expected.items():
+              if labels.get(name) != value:
+                  raise SystemExit(
+                      f"OCI label {name} was {labels.get(name)!r}; expected {value!r}"
+                  )
+          PY
