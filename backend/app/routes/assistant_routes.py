@@ -60,7 +60,7 @@ def query_assistant(
         extra={
             "assistant_intent": result["intent"],
             "assistant_outcome": "refused" if result["intent"] == "refused" else "ok",
-            "assistant_provider": "local_rules",
+            "assistant_provider": result["provider"],
         },
     )
     return result

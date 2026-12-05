@@ -2,7 +2,10 @@ import ipaddress
 import os
 import subprocess
 import sys
+from datetime import datetime, timezone
 from pathlib import Path
+from unittest.mock import patch
+from uuid import uuid4
 
 import pytest
 from alembic.config import Config
@@ -17,8 +20,17 @@ from sqlalchemy import (
 )
 from sqlalchemy.engine import URL, make_url
 from sqlalchemy.exc import ArgumentError
+from sqlalchemy.orm import sessionmaker
 
-from backend.app.models import Base
+from backend.app.models import (
+    Base,
+    Document,
+    DocumentChunk,
+    Project,
+    Tenant,
+    User,
+)
+from backend.app.services import document_retrieval
 
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -196,3 +208,196 @@ def test_empty_postgresql_database_upgrades_to_current_head() -> None:
                 assert actual_index["unique"] is expected_index.unique
     finally:
         engine.dispose()
+
+
+def test_pgvector_retrieval_is_relevant_and_tenant_scoped() -> None:
+    database_url = _validated_test_url()
+    admin_engine = create_engine(database_url)
+    schema = f"document_retrieval_{uuid4().hex}"
+    with admin_engine.connect() as connection:
+        extension_existed = connection.scalar(
+            text(
+                "SELECT EXISTS ("
+                "SELECT 1 FROM pg_extension WHERE extname = 'vector'"
+                ")"
+            )
+        )
+    with admin_engine.begin() as connection:
+        connection.execute(text("CREATE EXTENSION IF NOT EXISTS vector"))
+        connection.execute(text(f'CREATE SCHEMA "{schema}"'))
+
+    engine = create_engine(
+        database_url,
+        connect_args={"options": f"-csearch_path={schema},public"},
+    )
+    try:
+        Base.metadata.create_all(engine)
+        session_factory = sessionmaker(bind=engine)
+        with session_factory.begin() as db:
+            tenant = Tenant(name="Retrieval tenant")
+            foreign_tenant = Tenant(name="Foreign retrieval tenant")
+            db.add_all([tenant, foreign_tenant])
+            db.flush()
+            owner = User(
+                tenant_id=tenant.id,
+                name="Retrieval owner",
+                email="retrieval-owner@example.test",
+                password_hash="test-hash",
+                role="owner",
+            )
+            foreign_owner = User(
+                tenant_id=foreign_tenant.id,
+                name="Foreign retrieval owner",
+                email="retrieval-foreign@example.test",
+                password_hash="test-hash",
+                role="owner",
+            )
+            project = Project(tenant_id=tenant.id, name="Retrieval project")
+            foreign_project = Project(
+                tenant_id=foreign_tenant.id,
+                name="Foreign retrieval project",
+            )
+            db.add_all([owner, foreign_owner, project, foreign_project])
+            db.flush()
+
+            def add_document(
+                *,
+                document_tenant_id: int,
+                project_id: int,
+                uploaded_by: int,
+                filename: str,
+                embedding: list[float],
+                status: str = "available",
+            ) -> Document:
+                document = Document(
+                    tenant_id=document_tenant_id,
+                    project_id=project_id,
+                    uploaded_by=uploaded_by,
+                    original_filename=filename,
+                    storage_key=f"documents/{uuid4().hex}",
+                    content_type="text/plain",
+                    size_bytes=32,
+                    status=status,
+                    deleted_at=(
+                        datetime.now(timezone.utc)
+                        if status == "deleted"
+                        else None
+                    ),
+                )
+                db.add(document)
+                db.flush()
+                db.add(
+                    DocumentChunk(
+                        tenant_id=document_tenant_id,
+                        document_id=document.id,
+                        chunk_index=0,
+                        chunk_text=f"Content from {filename}",
+                        embedding=embedding,
+                    )
+                )
+                return document
+
+            query_embedding = [1.0] + [0.0] * 383
+            related_embedding = [0.8, 0.6] + [0.0] * 382
+            exact = add_document(
+                document_tenant_id=tenant.id,
+                project_id=project.id,
+                uploaded_by=owner.id,
+                filename="exact.txt",
+                embedding=query_embedding,
+            )
+            related = add_document(
+                document_tenant_id=tenant.id,
+                project_id=project.id,
+                uploaded_by=owner.id,
+                filename="related.txt",
+                embedding=related_embedding,
+            )
+            deleted = add_document(
+                document_tenant_id=tenant.id,
+                project_id=project.id,
+                uploaded_by=owner.id,
+                filename="deleted.txt",
+                embedding=query_embedding,
+                status="deleted",
+            )
+            foreign = add_document(
+                document_tenant_id=foreign_tenant.id,
+                project_id=foreign_project.id,
+                uploaded_by=foreign_owner.id,
+                filename="foreign.txt",
+                embedding=query_embedding,
+            )
+            tenant_id = tenant.id
+            foreign_tenant_id = foreign_tenant.id
+            project_id = project.id
+            exact_id = exact.id
+            related_id = related.id
+            deleted_id = deleted.id
+            foreign_id = foreign.id
+
+        with session_factory() as db:
+            with patch.object(
+                document_retrieval,
+                "embed_texts",
+                return_value=[query_embedding],
+            ):
+                relevant = document_retrieval.retrieve_relevant_chunks(
+                    db,
+                    tenant_id,
+                    "project guidance",
+                    project_id=project_id,
+                    top_k=5,
+                    similarity_threshold=0.75,
+                )
+                top_one = document_retrieval.retrieve_relevant_chunks(
+                    db,
+                    tenant_id,
+                    "project guidance",
+                    project_id=project_id,
+                    top_k=1,
+                    similarity_threshold=0.75,
+                )
+            with patch.object(
+                document_retrieval,
+                "embed_texts",
+                return_value=[[0.0, 1.0] + [0.0] * 382],
+            ):
+                empty = document_retrieval.retrieve_relevant_chunks(
+                    db,
+                    tenant_id,
+                    "unrelated query",
+                    project_id=project_id,
+                    similarity_threshold=0.95,
+                )
+            with patch.object(
+                document_retrieval,
+                "embed_texts",
+                return_value=[query_embedding],
+            ):
+                foreign_results = document_retrieval.retrieve_relevant_chunks(
+                    db,
+                    foreign_tenant_id,
+                    "project guidance",
+                    top_k=5,
+                    similarity_threshold=0.95,
+                )
+
+        result_ids = [source["document_id"] for source in relevant]
+        assert result_ids == [exact_id, related_id]
+        assert deleted_id not in result_ids
+        assert foreign_id not in result_ids
+        assert relevant[0]["similarity"] == 1.0
+        assert relevant[1]["similarity"] == 0.8
+        assert [source["document_id"] for source in top_one] == [exact_id]
+        assert empty == []
+        assert [source["document_id"] for source in foreign_results] == [
+            foreign_id
+        ]
+    finally:
+        engine.dispose()
+        with admin_engine.begin() as connection:
+            connection.execute(text(f'DROP SCHEMA "{schema}" CASCADE'))
+            if not extension_existed:
+                connection.execute(text("DROP EXTENSION vector"))
+        admin_engine.dispose()

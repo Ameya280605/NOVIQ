@@ -5,6 +5,7 @@ from sqlalchemy import case, func
 from sqlalchemy.orm import Session
 
 from backend.app.models import Project, Task, User
+from backend.app.services.document_retrieval import retrieve_relevant_chunks
 from backend.app.services.project_risk_cache import get_project_risk
 
 
@@ -196,3 +197,19 @@ def project_summary(
         ],
         "risk": risk,
     }
+
+
+def search_documents(
+    db: Session,
+    tenant_id: int,
+    user_id: int,
+    query: str,
+    project_id: int | None = None,
+) -> list[dict[str, Any]]:
+    _authorize_tool(db, tenant_id, user_id)
+    return retrieve_relevant_chunks(
+        db,
+        tenant_id,
+        query,
+        project_id=project_id,
+    )

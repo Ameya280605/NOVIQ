@@ -27,6 +27,7 @@ from backend.app.models import (
 from backend.app.services.assistant_tools import (
     AssistantAccessDenied,
     overdue_tasks,
+    search_documents,
 )
 from backend.app.utils.jwt import create_access_token
 
@@ -278,6 +279,13 @@ class TenantAssistantTests(unittest.TestCase):
                     tenant_id=self.other_tenant_id,
                     user_id=self.owner_id,
                 )
+            with self.assertRaises(AssistantAccessDenied):
+                search_documents(
+                    db,
+                    tenant_id=self.other_tenant_id,
+                    user_id=self.owner_id,
+                    query="Foreign data",
+                )
 
         foreign_member_response = self.client.post(
             "/assistant/query",
@@ -301,16 +309,88 @@ class TenantAssistantTests(unittest.TestCase):
             self.assertNotIn("Grounded Project", response.json()["answer"])
 
     def test_unknown_questions_and_missing_project_reference_are_clear(self):
-        unknown = self._query("What is our quarterly revenue?")
-        self.assertEqual(unknown.status_code, 200, unknown.text)
-        self.assertEqual(unknown.json()["intent"], "unknown")
-        self.assertEqual(unknown.json()["sources"], [])
-        self.assertIn("I can answer questions", unknown.json()["answer"])
+        with patch(
+            "backend.app.services.assistant_tools.search_documents",
+            return_value=[],
+        ):
+            unknown = self._query("What is our quarterly revenue?")
+            self.assertEqual(unknown.status_code, 200, unknown.text)
+            self.assertEqual(unknown.json()["intent"], "unknown")
+            self.assertEqual(unknown.json()["sources"], [])
+            self.assertIn("I can answer questions", unknown.json()["answer"])
 
-        missing_project = self._query("Summarize the project")
-        self.assertEqual(missing_project.status_code, 200, missing_project.text)
-        self.assertEqual(missing_project.json()["sources"], [])
-        self.assertIn("project ID", missing_project.json()["answer"])
+            missing_project = self._query("Summarize the project")
+            self.assertEqual(missing_project.status_code, 200, missing_project.text)
+            self.assertEqual(missing_project.json()["sources"], [])
+            self.assertIn("project ID", missing_project.json()["answer"])
+
+    def test_unknown_questions_use_local_document_retrieval(self):
+        source = {
+            "document_id": 17,
+            "document_name": "project-guide.pdf",
+            "project_id": self.project_id,
+            "chunk_index": 2,
+            "page_number": 4,
+            "similarity": 0.82,
+            "excerpt": "The project should prioritize its critical path.",
+        }
+        with patch(
+            "backend.app.services.assistant_tools.search_documents",
+            return_value=[source],
+        ) as search:
+            response = self._query(
+                "What should the project prioritize?",
+                project_id=self.project_id,
+            )
+
+        self.assertEqual(response.status_code, 200, response.text)
+        result = response.json()
+        self.assertEqual(result["intent"], "document_search")
+        self.assertEqual(result["provider"], "local_rag")
+        self.assertEqual(result["sources"], [source])
+        self.assertIn(source["excerpt"], result["answer"])
+        self.assertIn(source["document_name"], result["answer"])
+        search.assert_called_once()
+        self.assertEqual(search.call_args.args[1:4], (
+            self.tenant_id,
+            self.owner_id,
+            "What should the project prioritize?",
+        ))
+
+    def test_explicit_document_question_precedes_project_summary_intent(self):
+        source = {
+            "document_id": 18,
+            "document_name": "project-plan.pdf",
+            "project_id": self.project_id,
+            "chunk_index": 0,
+            "page_number": 1,
+            "similarity": 0.9,
+            "excerpt": "The project plan describes its milestones.",
+        }
+        with patch(
+            "backend.app.services.assistant_tools.search_documents",
+            return_value=[source],
+        ):
+            response = self._query(
+                "Summarize the uploaded project PDF",
+                project_id=self.project_id,
+            )
+
+        self.assertEqual(response.status_code, 200, response.text)
+        self.assertEqual(response.json()["intent"], "document_search")
+        self.assertEqual(response.json()["sources"], [source])
+
+    def test_unknown_question_keeps_existing_fallback_when_retrieval_is_empty(self):
+        with patch(
+            "backend.app.services.assistant_tools.search_documents",
+            return_value=[],
+        ):
+            response = self._query("What does the document say?")
+
+        self.assertEqual(response.status_code, 200, response.text)
+        self.assertEqual(response.json()["intent"], "unknown")
+        self.assertEqual(response.json()["provider"], "local_rules")
+        self.assertEqual(response.json()["sources"], [])
 
     def test_external_provider_configuration_fails_closed(self):
         with patch.dict(os.environ, {"NOVIQ_AI_PROVIDER": "openai"}):
@@ -350,9 +430,15 @@ class TenantAssistantTests(unittest.TestCase):
 
     def test_usage_logs_exclude_question_text(self):
         private_question = "What is our quarterly revenue? confidential-marker"
-        with self.assertLogs(
-            "backend.app.routes.assistant_routes", level="INFO"
-        ) as captured:
+        with (
+            patch(
+                "backend.app.services.assistant_tools.search_documents",
+                return_value=[],
+            ),
+            self.assertLogs(
+                "backend.app.routes.assistant_routes", level="INFO"
+            ) as captured,
+        ):
             response = self._query(private_question)
         self.assertEqual(response.status_code, 200)
         self.assertTrue(

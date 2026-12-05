@@ -326,8 +326,9 @@ Chunks also have a composite tenant/document foreign key and cascade on
 physical document deletion.
 
 The pgvector migration enables the PostgreSQL `vector` extension. Local
-Compose and CI use a pgvector-enabled PostgreSQL 16 image. Retrieval, Gemini
-integration, and assistant changes are not part of this indexing phase.
+Compose and CI use a pgvector-enabled PostgreSQL 16 image. Retrieval is
+integrated into the tenant-aware assistant below. No Gemini integration or
+generative AI provider is used.
 
 ## Redis and Celery foundation
 
@@ -702,14 +703,32 @@ come only from the authenticated user's current database record.
 }
 ```
 
-The assistant currently runs in local, deterministic rules mode. It supports
-project status, overdue tasks, open task workload by user ID, project risk
-explanations, and project summaries. Only explicit read-only tools for these
-operations are available. Project-specific tools query the project by both
-project ID and authenticated tenant ID. Task lists are tenant-scoped through
-their projects. Responses include the source records and their IDs; the
-assistant does not infer unavailable details. Results are limited to the
-first 50 records for list-style tools.
+The assistant runs locally. Deterministic read-only tools answer project
+status, overdue task, team workload, risk explanation, and project summary
+questions. Other questions use local document retrieval when relevant indexed
+content exists. Query text is embedded with the same cached
+`all-MiniLM-L6-v2` Sentence Transformers model used during indexing. PostgreSQL
+pgvector ranks chunks by cosine similarity; the response is extractive and
+returns relevant passages rather than generating a paraphrase.
+
+Retrieval is always scoped to the authenticated tenant and to documents whose
+status is `available` and `deleted_at` is null. A supplied `project_id` further
+limits retrieval to that project. Source references include document ID and
+name, project ID, chunk index, optional PDF page number, similarity score, and
+a bounded excerpt. Storage keys and document contents beyond the excerpts are
+not returned. Existing project-specific tools continue to scope records by
+tenant and existing intents take precedence over document retrieval.
+
+Retrieval settings are server-side environment configuration:
+
+| Variable | Default | Accepted values |
+| --- | --- | --- |
+| `NOVIQ_RAG_TOP_K` | `5` | Integer from 1 to 50 |
+| `NOVIQ_RAG_SIMILARITY_THRESHOLD` | `0.35` | Cosine similarity from -1 to 1 |
+
+Questions with no relevant indexed passages retain the existing `unknown`
+response. RAG responses use intent `document_search` and provider
+`local_rag`; existing deterministic responses remain `local_rules`.
 
 Questions that do not match a supported operation return an `unknown` intent
 and describe supported topics. Project-specific risk/summary questions without
@@ -718,11 +737,11 @@ secrets are refused without querying the data tools. This is a defense-in-depth
 guard; local-only execution means user text is never inserted into an external
 model prompt.
 
-No AI provider or AI-specific package is configured in this repository.
-`NOVIQ_AI_PROVIDER` defaults to `local`; any non-local value fails closed with
-HTTP `503`. No prompts, project data, or credentials are sent externally. An
-external provider must not be enabled until data handling, retention, and
-tenant-isolation requirements have been explicitly approved and implemented.
+No external AI provider is configured. `NOVIQ_AI_PROVIDER` defaults to
+`local`; any non-local value fails closed with HTTP `503`. Questions and
+document content are processed locally and are not sent to an AI API. The
+model weights may be downloaded from the public model hub the first time a
+worker or API process loads the model; no API key or paid service is required.
 Safe usage logs contain only the selected intent, outcome, and local provider
 label; prompts and answers are not logged or persisted.
 

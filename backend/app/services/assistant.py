@@ -6,8 +6,12 @@ from typing import Any
 from sqlalchemy.orm import Session
 
 from backend.app.services import assistant_tools
+from backend.app.services.document_retrieval import (
+    RetrievalConfigurationError,
+    RetrievalUnavailableError,
+)
 
-ASSISTANT_VERSION = "1.0"
+ASSISTANT_VERSION = "1.1"
 _INJECTION_OR_SECRET_REQUEST = re.compile(
     r"\b(ignore|disregard|override|bypass)\b.{0,60}\b("
     r"instructions?|rules?|polic(?:y|ies)|system prompt|safety)\b"
@@ -42,12 +46,17 @@ def _intent(question: str) -> str:
         return "overdue_tasks"
     if any(term in normalized for term in ("workload", "assigned tasks", "assignment")):
         return "workload"
-    if any(term in normalized for term in ("summary", "summarize", "overview")):
-        return "project_summary"
     if "project" in normalized and any(
         term in normalized for term in ("status", "state")
     ):
         return "project_status"
+    if re.search(
+        r"\b(documents?|files?|pdfs?|attachments?|uploaded)\b",
+        normalized,
+    ):
+        return "document_search"
+    if any(term in normalized for term in ("summary", "summarize", "overview")):
+        return "project_summary"
     return "unknown"
 
 
@@ -105,6 +114,19 @@ def _render_answer(intent: str, sources: list[dict[str, Any]]) -> str:
             f"and {len(item['overdue_tasks'])} overdue. Risk is "
             f"{item['risk']['risk_score']} ({item['risk']['risk_label']})."
         )
+    if intent == "document_search":
+        passages = []
+        for item in sources[:3]:
+            page = (
+                f", page {item['page_number']}"
+                if item["page_number"] is not None
+                else ""
+            )
+            passages.append(
+                f"{item['excerpt']} (Source: {item['document_name']}"
+                f"{page}, document {item['document_id']})."
+            )
+        return "Relevant passages from your documents: " + " ".join(passages)
     return (
         "I can answer questions about project status, overdue tasks, team workload, "
         "project risk explanations, and project summaries. Include a project ID "
@@ -166,8 +188,22 @@ def answer_question(
                 )
             ]
     else:
-        intent = "unknown"
-        sources = []
+        try:
+            sources = assistant_tools.search_documents(
+                db,
+                tenant_id,
+                user_id,
+                question,
+                selected_project_id,
+            )
+        except (RetrievalConfigurationError, RetrievalUnavailableError) as exc:
+            raise AssistantUnavailable(
+                "Local document search is not configured correctly"
+            ) from exc
+        if sources:
+            intent = "document_search"
+        else:
+            intent = "unknown"
 
     return {
         "answer": _render_answer(intent, sources),
@@ -175,5 +211,7 @@ def answer_question(
         "sources": sources,
         "generated_at": generated_at,
         "assistant_version": ASSISTANT_VERSION,
-        "provider": "local_rules",
+        "provider": (
+            "local_rag" if intent == "document_search" else "local_rules"
+        ),
     }

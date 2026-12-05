@@ -27,10 +27,11 @@ class AssistantResponse(BaseModel):
         "workload",
         "risk_explanation",
         "project_summary",
+        "document_search",
         "unknown",
         "refused",
     ]
     sources: list[dict[str, Any]]
     generated_at: datetime
     assistant_version: str
-    provider: Literal["local_rules"]
+    provider: Literal["local_rules", "local_rag"]
