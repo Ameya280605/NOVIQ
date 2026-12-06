@@ -15,6 +15,7 @@ from backend.app.main import app
 from backend.app.models import (
     AuditLog,
     Base,
+    Document,
     Plan,
     Project,
     Subscription,
@@ -435,6 +436,39 @@ class ProjectManagementTests(unittest.TestCase):
                 )
                 .first()
             )
+
+    def test_delete_is_rejected_when_project_has_soft_deleted_documents(self) -> None:
+        project = self._create_project(name="Has deleted documents")
+        with self.session_factory() as db:
+            db.add(
+                Document(
+                    tenant_id=self.tenant_id,
+                    project_id=project["id"],
+                    uploaded_by=self.owner_id,
+                    original_filename="deleted.pdf",
+                    storage_key="documents/0123456789abcdef0123456789abcdef",
+                    content_type="application/pdf",
+                    size_bytes=1,
+                    status="deleted",
+                )
+            )
+            db.commit()
+
+        response = self.client.delete(
+            f"/projects/{project['id']}", headers=self.owner_headers
+        )
+        self.assertEqual(response.status_code, 409)
+        with self.session_factory() as db:
+            self.assertIsNotNone(
+                db.query(Project).filter_by(id=project["id"]).first()
+            )
+            document = (
+                db.query(Document)
+                .filter_by(tenant_id=self.tenant_id, project_id=project["id"])
+                .first()
+            )
+            self.assertIsNotNone(document)
+            self.assertEqual(document.status, "deleted")
 
 
 if __name__ == "__main__":

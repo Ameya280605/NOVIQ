@@ -244,6 +244,31 @@ or database outage returns a generic `503` without recording a success event.
 Repeating completion for an already available record returns its metadata
 without another S3 operation or audit event.
 
+For browser uploads from the local Vite development server, configure the S3
+bucket to allow the local origins and signed PUT headers. This is a bucket
+configuration requirement; it does not change application or cloud settings:
+
+```json
+[
+  {
+    "AllowedOrigins": [
+      "http://localhost:5173",
+      "http://127.0.0.1:5173"
+    ],
+    "AllowedMethods": ["PUT"],
+    "AllowedHeaders": [
+      "Content-Type",
+      "x-amz-server-side-encryption",
+      "x-amz-server-side-encryption-aws-kms-key-id"
+    ],
+    "MaxAgeSeconds": 300
+  }
+]
+```
+
+The KMS key-id header is only sent when S3 KMS encryption is configured; the
+other two headers are sent with every upload.
+
 List responses contain `items`, `page`, `page_size`, `total`, and
 `total_pages`; query defaults are `page=1` and `page_size=50` (maximum 100).
 Metadata responses intentionally omit the storage key.
@@ -985,8 +1010,9 @@ cross-tenant project managers return `404`.
 
 ### `DELETE /projects/{project_id}`
 
-Only owners and admins may delete. Projects with existing tasks cannot be
-deleted; the endpoint returns `409` rather than deleting related task data.
+Only owners and admins may delete. Projects with existing tasks or document
+records (including soft-deleted documents) cannot be deleted; the endpoint
+returns `409` rather than violating their foreign-key relationships.
 Successful creates, updates, status changes, manager assignments, and deletes
 write their audit events in the same transaction as the project mutation.
 

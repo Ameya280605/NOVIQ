@@ -6,7 +6,7 @@ from sqlalchemy.orm import Session
 
 from backend.app.database import get_db
 from backend.app.events import ProjectStatusChanged
-from backend.app.models import Project, Task, User
+from backend.app.models import Document, Project, Task, User
 from backend.app.outbox import store_event
 from backend.app.schemas.projects import (
     ProjectCreate,
@@ -356,6 +356,19 @@ def delete_project(
         raise HTTPException(
             status_code=status.HTTP_409_CONFLICT,
             detail="Cannot delete a project that still has tasks",
+        )
+    if (
+        db.query(Document.id)
+        .filter(
+            Document.tenant_id == project.tenant_id,
+            Document.project_id == project.id,
+        )
+        .first()
+        is not None
+    ):
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail="Cannot delete a project that still has documents",
         )
 
     create_audit_log(
